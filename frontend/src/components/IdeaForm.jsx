@@ -441,16 +441,16 @@ export default function IdeaForm() {
     "mt-2 w-full appearance-none rounded-xl border border-slate-200 bg-slate-50 px-4 py-3.5 text-sm text-slate-800 outline-none transition hover:border-slate-300 focus:border-teal-500 focus:bg-white focus:ring-4 focus:ring-teal-500/10";
 
   return (
-    <section id="idea-form" className="scroll-mt-24 bg-white px-5 py-20 text-slate-900 sm:px-8 sm:py-24">
+    <section id="idea-form" className="scroll-mt-24 bg-transparent px-5 py-20 text-slate-900 sm:px-8 sm:py-24">
       <div className="mx-auto max-w-6xl">
         <div className="mx-auto max-w-3xl text-center">
-          <span className="text-xs font-bold uppercase tracking-[0.16em] text-teal-800">
+          <span className="text-xs font-bold uppercase tracking-[0.16em] text-teal-200">
             Startup assessment
           </span>
-          <h2 className="mt-3 text-3xl font-semibold tracking-tight text-slate-950 sm:text-4xl">
+          <h2 className="mt-3 text-3xl font-semibold tracking-tight text-white sm:text-4xl">
             Take a closer look at your idea.
           </h2>
-          <p className="mx-auto mt-4 max-w-2xl text-base leading-7 text-slate-600 sm:text-lg">
+          <p className="mx-auto mt-4 max-w-2xl text-base leading-7 text-slate-200 sm:text-lg">
             Build a technology startup assessment with an MVP plan, architecture, stack, milestones, cost ranges, risks and competitor candidates with clear evidence labels.
           </p>
         </div>
