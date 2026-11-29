@@ -1,1 +1,24 @@
 @import "tailwindcss";
+
+.startup-rgb-background {
+  background: linear-gradient(125deg, #07111f, #111536, #073b43, #25113d, #07111f);
+  background-size: 350% 350%;
+  animation: startup-rgb-shift 24s ease-in-out infinite;
+}
+
+@keyframes startup-rgb-shift {
+  0%,
+  100% {
+    background-position: 0% 50%;
+  }
+  50% {
+    background-position: 100% 50%;
+  }
+}
+
+@media (prefers-reduced-motion: reduce) {
+  .startup-rgb-background {
+    animation: none;
+    background-position: 50% 50%;
+  }
+}

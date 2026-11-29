@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { jsPDF } from "jspdf";
 import {
@@ -15,35 +15,39 @@ import {
   History,
   RefreshCw,
   Ruler,
-  Map as MapIcon,
   Layers3,
   ListFilter,
   ArrowDownUp,
   Crosshair,
   BarChart3,
   Sparkles,
-  Lightbulb,
-  Target,
-  ShieldAlert,
   FileDown,
+  Star,
 } from "lucide-react";
-import L from "leaflet";
-import {
-  Circle,
-  CircleMarker,
-  MapContainer,
-  Marker,
-  Popup,
-  TileLayer,
-  Tooltip,
-  ZoomControl,
-  useMap,
-  useMapEvents,
-} from "react-leaflet";
-import "leaflet/dist/leaflet.css";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 const RADII = [500, 1000, 2000, 3000, 5000, 10000];
+const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+let googleMapsScriptPromise;
+
+function loadGoogleMapsScript(apiKey) {
+  if (window.google?.maps?.importLibrary) return Promise.resolve();
+  if (googleMapsScriptPromise) return googleMapsScriptPromise;
+
+  googleMapsScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly`;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      googleMapsScriptPromise = null;
+      reject(new Error("Google Maps could not load. Check the Maps JavaScript API key and API access."));
+    };
+    document.head.appendChild(script);
+  });
+
+  return googleMapsScriptPromise;
+}
 
 async function parseResponse(response) {
   const data = await response.json().catch(() => ({}));
@@ -84,65 +88,116 @@ function validCoordinates(business) {
   );
 }
 
-function FitMapToResults({ results, location }) {
-  const map = useMap();
-
-  useEffect(() => {
-    if (!location) return;
-
-    const businessPoints = results
-      .filter(validCoordinates)
-      .map((business) => [Number(business.latitude), Number(business.longitude)]);
-
-    const points = [
-      [Number(location.latitude), Number(location.longitude)],
-      ...businessPoints,
-    ];
-
-    if (points.length > 1) {
-      map.fitBounds(points, { padding: [36, 36], maxZoom: 16 });
-    } else {
-      map.setView(points[0], 13);
-    }
-  }, [map, results, location]);
-
-  return null;
-}
-
-function FocusMapMarker({ business }) {
-  const map = useMap();
-
-  useEffect(() => {
-    if (!business || !validCoordinates(business)) return;
-
-    map.flyTo(
-      [Number(business.latitude), Number(business.longitude)],
-      Math.max(map.getZoom(), 16),
-      { animate: true, duration: 0.7 }
-    );
-  }, [map, business]);
-
-  return null;
-}
-
-// Keeps the map zoom level in React state so labels can become visible
-// automatically when the user zooms in close to a business.
-function MapZoomObserver({ setZoomLevel }) {
-  const map = useMap();
-
-  useEffect(() => {
-    setZoomLevel(map.getZoom());
-  }, [map, setZoomLevel]);
-
-  useMapEvents({
-    zoomend: () => setZoomLevel(map.getZoom()),
-  });
-
-  return null;
-}
-
 function getBusinessKey(business, index = 0) {
-  return business.osmId || `${business.name || "business"}-${business.latitude}-${business.longitude}-${index}`;
+  return business.placeId || `${business.name || "business"}-${index}`;
+}
+
+function PlacesResultsMap({ location, results, radiusMeters }) {
+  const mapElement = useRef(null);
+  const [mapError, setMapError] = useState("");
+
+  useEffect(() => {
+    if (!GOOGLE_MAPS_API_KEY) {
+      setMapError("Add VITE_GOOGLE_MAPS_API_KEY to frontend/.env and enable Maps JavaScript API in Google Cloud to show the map.");
+      return undefined;
+    }
+    if (!location || !mapElement.current) return undefined;
+
+    let cancelled = false;
+    let markers = [];
+    let searchRadius = null;
+
+    loadGoogleMapsScript(GOOGLE_MAPS_API_KEY)
+      .then(async () => {
+        const [{ Map }, { AdvancedMarkerElement }] = await Promise.all([
+          window.google.maps.importLibrary("maps"),
+          window.google.maps.importLibrary("marker"),
+        ]);
+        if (cancelled || !mapElement.current) return;
+
+        const center = { lat: Number(location.latitude), lng: Number(location.longitude) };
+        const map = new Map(mapElement.current, {
+          center,
+          zoom: 13,
+          mapId: "DEMO_MAP_ID",
+          streetViewControl: false,
+          mapTypeControl: false,
+          fullscreenControl: true,
+        });
+        const bounds = new window.google.maps.LatLngBounds();
+        bounds.extend(center);
+        const infoWindow = new window.google.maps.InfoWindow();
+
+        const searchMarker = new AdvancedMarkerElement({
+          map,
+          position: center,
+          title: "Search location",
+        });
+        markers.push(searchMarker);
+        searchRadius = new window.google.maps.Circle({
+          map,
+          center,
+          radius: Number(radiusMeters),
+          strokeColor: "#0f766e",
+          strokeOpacity: 0.8,
+          strokeWeight: 2,
+          fillColor: "#14b8a6",
+          fillOpacity: 0.08,
+          clickable: false,
+        });
+
+        results.filter((business) => Number.isFinite(Number(business.latitude)) && Number.isFinite(Number(business.longitude)))
+          .forEach((business) => {
+            const position = { lat: Number(business.latitude), lng: Number(business.longitude) };
+            bounds.extend(position);
+            const marker = new AdvancedMarkerElement({
+              map,
+              position,
+              title: business.name || "Google Places result",
+              gmpClickable: true,
+            });
+            marker.addEventListener("gmp-click", () => {
+              const content = document.createElement("div");
+              const name = document.createElement("strong");
+              name.textContent = business.name || "Business";
+              const address = document.createElement("p");
+              address.textContent = business.address || "Address not listed";
+              content.append(name, address);
+              infoWindow.setContent(content);
+              infoWindow.open({ map, anchor: marker });
+            });
+            markers.push(marker);
+          });
+
+        map.fitBounds(bounds, 48);
+        if (results.length === 0) map.setZoom(13);
+        setMapError("");
+      })
+      .catch((error) => {
+        if (!cancelled) setMapError(error.message || "Google Maps could not load.");
+      });
+
+    return () => {
+      cancelled = true;
+      markers.forEach((marker) => { marker.map = null; });
+      searchRadius?.setMap(null);
+    };
+  }, [location, results, radiusMeters]);
+
+  return (
+    <section className="mt-6 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
+        <div className="flex items-center gap-2 text-sm font-bold text-teal-700"><MapPin size={17} /> Google competitor map</div>
+        <p className="mt-1 text-xs text-slate-500">Showing the search area and {results.length} Google Places result{results.length === 1 ? "" : "s"}.</p>
+      </div>
+      {mapError ? (
+        <div className="m-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">{mapError}</div>
+      ) : (
+        <div ref={mapElement} className="h-[420px] w-full sm:h-[500px]" aria-label="Google map showing nearby competitor listings" />
+      )}
+      <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 sm:px-6">Google Maps · Search centre and Places results</div>
+    </section>
+  );
 }
 
 function categoryLabel(value) {
@@ -151,45 +206,8 @@ function categoryLabel(value) {
     .replace(/\b\w/g, (letter) => letter.toUpperCase());
 }
 
-function createNumberedMarkerIcon(number, selected = false) {
-  const size = selected ? 38 : 30;
-  const background = selected ? "#facc15" : "#14b8a6";
-  const border = selected ? "#78350f" : "#115e59";
-  const textColor = selected ? "#422006" : "#ffffff";
-
-  // Marker numbers are generated from the visible result index, not user input.
-  const html = `
-    <div style="
-      width:${size}px;
-      height:${size}px;
-      display:flex;
-      align-items:center;
-      justify-content:center;
-      border:3px solid ${border};
-      border-radius:50%;
-      background:${background};
-      color:${textColor};
-      font-family:Arial,sans-serif;
-      font-size:12px;
-      font-weight:800;
-      line-height:1;
-      box-shadow:0 2px 7px rgba(15,23,42,.38);
-      box-sizing:border-box;
-    ">${number}</div>
-  `;
-
-  return L.divIcon({
-    className: "competitor-numbered-marker",
-    html,
-    iconSize: [size, size],
-    iconAnchor: [size / 2, size / 2],
-  });
-}
-
 function BusinessCard({ business, index, displayNumber, isSelected, onSelect }) {
-  const sourceUrl = business.sourceUrl || (
-    business.osmId ? `https://www.openstreetmap.org/${business.osmId}` : null
-  );
+  const sourceUrl = business.sourceUrl || null;
   const cardId = `competitor-card-${encodeURIComponent(getBusinessKey(business, index))}`;
 
   function handleKeyDown(event) {
@@ -215,20 +233,25 @@ function BusinessCard({ business, index, displayNumber, isSelected, onSelect }) 
         <div className="flex min-w-0 items-start gap-3">
           <span
             className={`flex h-11 w-11 shrink-0 items-center justify-center rounded-xl ${isSelected ? "bg-teal-600 text-white" : "bg-teal-50 text-teal-700"}`}
-            aria-label={`Map marker ${displayNumber}`}
-            title={`Map marker ${displayNumber}`}
+            aria-label={`Result ${displayNumber}`}
+            title={`Result ${displayNumber}`}
           >
             <span className="text-base font-extrabold tabular-nums">{displayNumber}</span>
           </span>
           <div className="min-w-0">
             <h3 className="break-words font-bold text-slate-900">
-              {business.name || "Unnamed mapped business"}
+              {business.name || "Unnamed business"}
             </h3>
             <p className="mt-1 text-xs capitalize text-teal-700">
               {categoryLabel(business.category)}
             </p>
+            {business.description && (
+              <p className="mt-2 line-clamp-3 text-xs leading-5 text-slate-600">
+                {business.description}
+              </p>
+            )}
             <p className="mt-1 text-[10px] font-semibold uppercase tracking-wide text-slate-400">
-              Map marker #{displayNumber}
+              Result #{displayNumber}
             </p>
           </div>
         </div>
@@ -240,7 +263,7 @@ function BusinessCard({ business, index, displayNumber, isSelected, onSelect }) 
             onClick={(event) => event.stopPropagation()}
             className="inline-flex shrink-0 items-center gap-1 text-xs font-semibold text-teal-700 hover:text-teal-900"
           >
-            OSM <ExternalLink size={13} />
+            {business.source || "Source"} <ExternalLink size={13} />
           </a>
         )}
       </div>
@@ -248,7 +271,7 @@ function BusinessCard({ business, index, displayNumber, isSelected, onSelect }) 
       <div className="mt-4 space-y-2 text-sm text-slate-600">
         <p className="flex items-start gap-2">
           <MapPin size={15} className="mt-0.5 shrink-0 text-slate-400" />
-          <span>{business.address || "Address not listed in OpenStreetMap"}</span>
+          <span>{business.address || "Address not listed by source"}</span>
         </p>
         {business.distanceMeters != null && (
           <p className="flex items-center gap-2">
@@ -285,193 +308,14 @@ function BusinessCard({ business, index, displayNumber, isSelected, onSelect }) 
       </div>
 
       <div className="mt-4 flex items-center justify-between border-t border-slate-100 pt-3">
-        <span className="text-xs text-slate-500">Ratings and reviews unavailable</span>
+        <span className="text-xs text-slate-500">Google Places listing</span>
         <span className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700">
-          <Crosshair size={13} /> {isSelected ? "Selected on map" : "Locate on map"}
+          <Crosshair size={13} /> {isSelected ? "Selected" : "Select to compare"}
         </span>
       </div>
     </article>
   );
 }
-
-function CompetitorMap({ location, results, visibleResults, radiusMeters, searchId, activeBusiness, activeBusinessId, onSelectBusiness }) {
-  const center = [Number(location.latitude), Number(location.longitude)];
-  const [mapZoom, setMapZoom] = useState(13);
-
-  return (
-    <section className="mt-8 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
-      <div className="flex flex-col justify-between gap-3 border-b border-slate-100 px-5 py-4 sm:flex-row sm:items-center sm:px-6">
-        <div>
-          <div className="flex items-center gap-2 text-sm font-bold text-teal-700">
-            <MapIcon size={17} /> Interactive competitor map
-          </div>
-          <p className="mt-1 text-xs text-slate-500">
-            Numbered markers match the business cards below. Hover to see a name, or select a marker for full details.
-          </p>
-        </div>
-        <div className="flex flex-wrap items-center gap-3 text-xs font-medium text-slate-600">
-          <span className="inline-flex items-center gap-2">
-            <span className="h-3 w-3 rounded-full border-2 border-amber-500 bg-amber-200" /> Search centre
-          </span>
-          <span className="inline-flex items-center gap-2">
-            <span className="flex h-5 w-5 items-center justify-center rounded-full border-2 border-teal-700 bg-teal-500 text-[9px] font-extrabold text-white">1</span> Numbered businesses
-          </span>
-        </div>
-      </div>
-
-      <div className="relative z-0 h-[440px] w-full sm:h-[500px]">
-        <MapContainer
-          key={`competitor-map-${searchId || `${center[0]}-${center[1]}`}`}
-          center={center}
-          zoom={13}
-          scrollWheelZoom
-          zoomControl={false}
-          className="h-full w-full"
-        >
-          <TileLayer
-            attribution='&copy; <a href="https://www.openstreetmap.org/copyright">OpenStreetMap contributors</a>'
-            url="https://tile.openstreetmap.org/{z}/{x}/{y}.png"
-            maxZoom={19}
-          />
-          <ZoomControl position="topright" />
-          <MapZoomObserver setZoomLevel={setMapZoom} />
-          <FitMapToResults results={results} location={location} />
-          <FocusMapMarker business={activeBusiness} />
-
-          <Circle
-            center={center}
-            radius={Number(radiusMeters)}
-            pathOptions={{
-              color: "#0f766e",
-              weight: 2,
-              opacity: 0.8,
-              fillColor: "#14b8a6",
-              fillOpacity: 0.06,
-              dashArray: "6 6",
-            }}
-          />
-
-          <CircleMarker
-            center={center}
-            radius={9}
-            pathOptions={{
-              color: "#b45309",
-              weight: 3,
-              fillColor: "#fbbf24",
-              fillOpacity: 1,
-            }}
-          >
-            <Popup>
-              <div className="min-w-36">
-                <strong>Search centre</strong>
-                <p>{location.name}</p>
-                <p className="text-xs">Search radius: {radiusMeters >= 1000 ? `${radiusMeters / 1000} km` : `${radiusMeters} m`}</p>
-              </div>
-            </Popup>
-          </CircleMarker>
-
-          {visibleResults.filter(validCoordinates).map((business, displayIndex) => {
-            const originalIndex = results.indexOf(business);
-            const businessId = getBusinessKey(business, originalIndex);
-            const selected = activeBusinessId === businessId;
-            const displayNumber = visibleResults.indexOf(business) + 1;
-
-            return (
-              <Marker
-                key={businessId}
-                position={[Number(business.latitude), Number(business.longitude)]}
-                icon={createNumberedMarkerIcon(displayNumber, selected)}
-                zIndexOffset={selected ? 1000 : 0}
-                eventHandlers={{
-                  click: () => onSelectBusiness?.(business, "map", originalIndex),
-                }}
-              >
-                <Tooltip
-                  direction="top"
-                  offset={[0, -15]}
-                  opacity={0.98}
-                  sticky
-                  permanent={selected || mapZoom >= 17}
-                  className="competitor-name-tooltip"
-                >
-                  <div className="flex max-w-52 flex-col gap-0.5">
-                    <span className="font-bold text-slate-900">
-                      {displayNumber}. {business.name || "Mapped business"}
-                    </span>
-                    <span className="text-[10px] text-slate-600">
-                      {categoryLabel(business.category)}
-                      {business.distanceMeters != null ? ` · ${distanceLabel(business.distanceMeters)}` : ""}
-                    </span>
-                  </div>
-                </Tooltip>
-                <Popup>
-                  <div className="min-w-48 space-y-1.5">
-                    <div className="flex items-center gap-2">
-                      <span className="flex h-7 w-7 shrink-0 items-center justify-center rounded-full bg-teal-600 text-xs font-extrabold text-white">
-                        {displayNumber}
-                      </span>
-                      <strong className="block text-sm text-slate-900">
-                        {business.name || "Mapped business"}
-                      </strong>
-                    </div>
-                    <p className="text-xs capitalize text-slate-600">
-                      {categoryLabel(business.category)}
-                    </p>
-                    {business.address && (
-                      <p className="text-xs text-slate-600">{business.address}</p>
-                    )}
-                    {business.distanceMeters != null && (
-                      <p className="text-xs font-semibold text-teal-700">
-                        {distanceLabel(business.distanceMeters)} from search centre
-                      </p>
-                    )}
-                    {business.phone && (
-                      <p className="text-xs text-slate-600">Phone: {business.phone}</p>
-                    )}
-                    {business.website && (
-                      <a
-                        href={business.website}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="block break-all text-xs font-semibold text-teal-700 hover:underline"
-                      >
-                        {business.website}
-                      </a>
-                    )}
-                    {business.openingHours && (
-                      <p className="text-xs text-slate-600">Hours: {business.openingHours}</p>
-                    )}
-                    {business.sourceUrl && (
-                      <a
-                        href={business.sourceUrl}
-                        target="_blank"
-                        rel="noreferrer"
-                        className="inline-flex items-center gap-1 text-xs font-semibold text-teal-700"
-                      >
-                        View OpenStreetMap <ExternalLink size={11} />
-                      </a>
-                    )}
-                    <p className="border-t border-slate-100 pt-1 text-[11px] font-medium text-teal-700">
-                      Matching business card #{displayNumber} is highlighted below.
-                    </p>
-                  </div>
-                </Popup>
-              </Marker>
-            );
-          })}
-        </MapContainer>
-      </div>
-
-      <div className="flex flex-col gap-1 border-t border-slate-100 px-5 py-3 text-xs text-slate-500 sm:flex-row sm:items-center sm:justify-between sm:px-6">
-        <span className="inline-flex items-center gap-1.5">
-          <Layers3 size={13} /> {visibleResults.filter(validCoordinates).length} numbered business markers shown
-        </span>
-        <span>Map data © OpenStreetMap contributors</span>
-      </div>
-    </section>
-  );
-}
-
 
 function pdfSafeText(value, fallback = "Not listed") {
   const raw = value == null || value === "" ? fallback : String(value);
@@ -641,7 +485,7 @@ function drawCompetitorDistributionPlot(doc, businesses, location, radiusMeters,
   doc.setFont("helvetica", "normal");
   doc.setFontSize(7);
   doc.setTextColor(51, 65, 85);
-  doc.text(`Mapped businesses (${plotted})`, legendX + 4, legendY + 1);
+  doc.text(`Company and place records (${plotted})`, legendX + 4, legendY + 1);
   legendY += 10;
   doc.setFillColor(250, 204, 21);
   doc.setDrawColor(146, 64, 14);
@@ -788,17 +632,17 @@ function buildCompetitorResearchPdf({
   // PAGE(S): Competitor comparison table.
   doc.addPage("a4", "landscape");
   let tableY = addPdfPageHeader(doc, "Competitor comparison table");
-  tableY = addPdfParagraph(doc, `The table follows the currently selected category filter and sort order. ${visibleResults.length} mapped records are included.`, margin, tableY, contentWidth, { fontSize: 8 });
+  tableY = addPdfParagraph(doc, `The table follows the currently selected category filter and sort order. ${visibleResults.length} records are included. Sources may have incomplete coverage.`, margin, tableY, contentWidth, { fontSize: 8 });
 
   const columns = [
     { title: "#", width: 9, value: (_b, index) => String(index + 1) },
-    { title: "Business", width: 38, value: (b) => `${b.name || "Unnamed mapped business"}\nOSM: ${b.osmId || "ID unavailable"}` },
+    { title: "Company / place", width: 38, value: (b) => `${b.name || "Unnamed record"}\n${b.source || "Source"}: ${b.osmId || b.wikidataId || "ID unavailable"}` },
     { title: "Category", width: 25, value: (b) => categoryLabel(b.category) },
     { title: "Distance", width: 22, value: (b) => b.distanceMeters != null ? distanceLabel(b.distanceMeters) : "Not available" },
-    { title: "Address", width: 51, value: (b) => b.address || "Not listed in OpenStreetMap" },
+    { title: "Address", width: 51, value: (b) => b.address || "Not listed by source" },
     { title: "Phone / website", width: 48, value: (b) => `Phone: ${b.phone || "not listed"}\nWeb: ${b.website || "not listed"}` },
     { title: "Opening hours", width: 42, value: (b) => b.openingHours || "Not listed" },
-    { title: "OSM source", width: 38, value: (b) => b.osmId ? `openstreetmap.org/${b.osmId}` : "Not available" },
+    { title: "Source", width: 38, value: (b) => b.sourceUrl || "Not available" },
   ];
   const tableWidth = columns.reduce((sum, column) => sum + column.width, 0);
   const tableX = (pageWidth - tableWidth) / 2;
@@ -926,9 +770,9 @@ export default function CompetitorAnalysis() {
   const [searchedCategory, setSearchedCategory] = useState("");
   const [searchedRadius, setSearchedRadius] = useState(3000);
   const [searchId, setSearchId] = useState(null);
-  const [provider, setProvider] = useState("OpenStreetMap via Overpass API");
-  const [attribution, setAttribution] = useState("© OpenStreetMap contributors");
-  const [attributionUrl, setAttributionUrl] = useState("https://www.openstreetmap.org/copyright");
+  const [provider, setProvider] = useState("Google Places API (New)");
+  const [attribution, setAttribution] = useState("Google Maps");
+  const [attributionUrl, setAttributionUrl] = useState("https://maps.google.com/");
   const [notice, setNotice] = useState("");
   const [history, setHistory] = useState([]);
   const [error, setError] = useState("");
@@ -947,6 +791,11 @@ export default function CompetitorAnalysis() {
   const [insightsGeneratedAt, setInsightsGeneratedAt] = useState(null);
   const [pdfExporting, setPdfExporting] = useState(false);
   const [pdfExportError, setPdfExportError] = useState("");
+  const [reviewPlaceId, setReviewPlaceId] = useState(null);
+  const [reviewPlace, setReviewPlace] = useState(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const reviewRequestRef = useRef(0);
 
   const loadHistory = useCallback(async () => {
     if (!token) return;
@@ -985,6 +834,7 @@ export default function CompetitorAnalysis() {
 
   async function handleSearch(event) {
     event.preventDefault();
+    closeReviews();
     setError("");
     setInsightError("");
     setInsights(null);
@@ -1028,12 +878,12 @@ export default function CompetitorAnalysis() {
       setSearchedCategory(data.category || category.trim());
       setSearchedRadius(Number(data.radiusMeters || radiusMeters));
       setSearchId(data.searchId || null);
-      setProvider(data.provider || "OpenStreetMap via Overpass API");
-      setAttribution(data.attribution || "© OpenStreetMap contributors");
-      setAttributionUrl(data.attributionUrl || "https://www.openstreetmap.org/copyright");
+      setProvider(data.provider || "Google Places API (New)");
+      setAttribution(data.attribution || "Google Maps");
+      setAttributionUrl(data.attributionUrl || "https://maps.google.com/");
       setNotice(
         data.note ||
-          "OpenStreetMap coverage varies by area. Results may not include every business. Ratings and reviews are not provided in this phase."
+          "Google Places results vary by area and are not a complete directory of companies or startups."
       );
       await loadHistory();
     } catch (err) {
@@ -1079,6 +929,46 @@ export default function CompetitorAnalysis() {
     } finally {
       setInsightLoading(false);
     }
+  }
+
+  async function handleViewReviews(business) {
+    const placeId = String(business?.placeId || "");
+    if (!placeId) return;
+    if (reviewPlaceId === placeId) {
+      closeReviews();
+      return;
+    }
+    const requestId = reviewRequestRef.current + 1;
+    reviewRequestRef.current = requestId;
+    setReviewPlaceId(placeId);
+    setReviewPlace(null);
+    setReviewError("");
+    if (!token) {
+      setReviewError("Your login session is unavailable. Please log in again.");
+      return;
+    }
+    try {
+      setReviewLoading(true);
+      const response = await fetch(`${API_BASE}/api/competitors/reviews`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ placeId }),
+      });
+      const data = await parseResponse(response);
+      if (reviewRequestRef.current === requestId) setReviewPlace(data.place || null);
+    } catch (err) {
+      if (reviewRequestRef.current === requestId) setReviewError(err.message || "Unable to load Google reviews.");
+    } finally {
+      if (reviewRequestRef.current === requestId) setReviewLoading(false);
+    }
+  }
+
+  function closeReviews() {
+    reviewRequestRef.current += 1;
+    setReviewPlaceId(null);
+    setReviewPlace(null);
+    setReviewError("");
+    setReviewLoading(false);
   }
 
   async function handleExportPdf() {
@@ -1146,7 +1036,7 @@ export default function CompetitorAnalysis() {
   );
 
   const mapUrl = searchedLocation
-    ? `https://www.openstreetmap.org/?mlat=${searchedLocation.latitude}&mlon=${searchedLocation.longitude}#map=15/${searchedLocation.latitude}/${searchedLocation.longitude}`
+    ? `https://www.google.com/maps/search/?api=1&query=${encodeURIComponent(`${searchedCategory} near ${searchedLocation.name}`)}`
     : null;
 
   const availableCategories = useMemo(() => {
@@ -1164,9 +1054,7 @@ export default function CompetitorAnalysis() {
         return String(a.name || "").localeCompare(String(b.name || ""));
       }
 
-      const aDistance = Number.isFinite(Number(a.distanceMeters)) ? Number(a.distanceMeters) : Number.POSITIVE_INFINITY;
-      const bDistance = Number.isFinite(Number(b.distanceMeters)) ? Number(b.distanceMeters) : Number.POSITIVE_INFINITY;
-      return sortOrder === "farthest" ? bDistance - aDistance : aDistance - bDistance;
+      return 0;
     });
   }, [results, categoryFilter, sortOrder]);
 
@@ -1226,13 +1114,13 @@ export default function CompetitorAnalysis() {
       <div className="mx-auto max-w-7xl">
         <section className="rounded-3xl border border-teal-100 bg-gradient-to-br from-white via-white to-teal-50 p-7 shadow-sm sm:p-10">
           <div className="inline-flex items-center gap-2 rounded-full border border-teal-100 bg-white px-3 py-1.5 text-xs font-bold uppercase tracking-wider text-teal-800">
-            <MapPinned size={14} /> Local market research
+            <MapPinned size={14} /> Local technology market research
           </div>
           <h1 className="mt-5 text-3xl font-extrabold tracking-tight text-slate-950 sm:text-4xl">
-            Find local competitors
+            Find tech companies and startups nearby
           </h1>
           <p className="mt-3 max-w-2xl text-base leading-7 text-slate-600">
-            Discover mapped businesses around your target location using OpenStreetMap community data.
+            Search Google Places for businesses near a city or area. Try “software companies”, “IT companies”, “SaaS companies” or any other category, then open verified listings in Google Maps.
           </p>
 
           <form
@@ -1241,12 +1129,12 @@ export default function CompetitorAnalysis() {
           >
             <label className="block">
               <span className="mb-2 block text-xs font-bold uppercase tracking-wider text-slate-500">
-                Business category
+                Technology category
               </span>
               <input
                 value={category}
                 onChange={(event) => setCategory(event.target.value)}
-                placeholder="e.g. restaurant, college, pharmacy"
+                placeholder="e.g. software companies, IT companies, restaurants"
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-teal-500 focus:bg-white focus:ring-4 focus:ring-teal-500/10"
                 maxLength={80}
                 required
@@ -1259,7 +1147,7 @@ export default function CompetitorAnalysis() {
               <input
                 value={location}
                 onChange={(event) => setLocation(event.target.value)}
-                placeholder="e.g. Mysuru, Karnataka"
+                placeholder="e.g. Mangaluru, Karnataka"
                 className="w-full rounded-xl border border-slate-200 bg-slate-50 px-4 py-3 text-sm outline-none focus:border-teal-500 focus:bg-white focus:ring-4 focus:ring-teal-500/10"
                 maxLength={160}
                 required
@@ -1322,12 +1210,12 @@ export default function CompetitorAnalysis() {
               <div>
                 <p className="text-sm font-bold uppercase tracking-wider text-teal-700">Search results</p>
                 <h2 className="mt-2 text-2xl font-extrabold text-slate-950">
-                  {results.length} mapped businesses found
+                  {results.length} Google Places results
                 </h2>
                 <p className="mt-1 text-sm text-slate-500">
                   {searchedLocation.name} · Within {searchedRadius >= 1000 ? `${searchedRadius / 1000} km` : `${searchedRadius} m`} · {searchedCategory}
                 </p>
-                {searchId && <p className="mt-1 text-xs text-slate-400">Saved search #{searchId}</p>}
+                {searchId && <p className="mt-1 text-xs text-slate-400">Search #{searchId} · run it again from your history to refresh listings</p>}
               </div>
               <div className="flex flex-wrap items-center gap-2">
                 {mapUrl && (
@@ -1337,17 +1225,18 @@ export default function CompetitorAnalysis() {
                     rel="noreferrer"
                     className="inline-flex w-fit items-center gap-2 rounded-xl border border-slate-200 bg-white px-4 py-2.5 text-sm font-bold text-teal-700 hover:bg-teal-50"
                   >
-                    <MapPin size={16} /> Open area map <ExternalLink size={14} />
+                    <MapPin size={16} /> Open in Google Maps <ExternalLink size={14} />
                   </a>
                 )}
                 <button
                   type="button"
                   onClick={handleExportPdf}
-                  disabled={!results.length || pdfExporting}
-                  className="inline-flex w-fit items-center gap-2 rounded-xl bg-teal-600 px-4 py-2.5 text-sm font-bold text-white shadow-sm transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-60"
+                  disabled
+                  title="Google Places listings can’t be exported from this screen."
+                  className="inline-flex w-fit cursor-not-allowed items-center gap-2 rounded-xl bg-slate-300 px-4 py-2.5 text-sm font-bold text-white"
                 >
                   {pdfExporting ? <LoaderCircle size={16} className="animate-spin" /> : <FileDown size={16} />}
-                  {pdfExporting ? "Preparing PDF..." : "Download research PDF"}
+                  {pdfExporting ? "Preparing PDF..." : "PDF export unavailable"}
                 </button>
               </div>
             </div>
@@ -1365,170 +1254,71 @@ export default function CompetitorAnalysis() {
               </div>
             )}
 
-            {searchedLocation.latitude != null && searchedLocation.longitude != null && (
-              <CompetitorMap
-                location={searchedLocation}
-                results={results}
-                visibleResults={visibleResults}
-                radiusMeters={searchedRadius}
-                searchId={searchId}
-                activeBusiness={results.find((business, index) => getBusinessKey(business, index) === activeBusinessId) || null}
-                activeBusinessId={activeBusinessId}
-                onSelectBusiness={selectBusiness}
-              />
-            )}
+            <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs leading-5 text-blue-900">
+              Google Maps listings appear here with Google attribution. They are fetched live and are not stored in reports or exported. Use the map below or open any listing directly in Google Maps.
+            </div>
 
-            <section className="mt-6 grid gap-3 sm:grid-cols-2 xl:grid-cols-3">
+            <PlacesResultsMap location={searchedLocation} results={results} radiusMeters={searchedRadius} />
+
+            <section className="mt-6 grid gap-3 sm:grid-cols-3">
               <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-slate-500">Mapped businesses</p>
+                  <p className="text-sm font-semibold text-slate-500">Companies and places found</p>
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-teal-50 text-teal-700"><Store size={18} /></span>
                 </div>
                 <p className="mt-3 text-3xl font-extrabold text-slate-900">{results.length}</p>
-                <p className="mt-1 text-xs text-slate-500">Records returned by OpenStreetMap</p>
+                <p className="mt-1 text-xs text-slate-500">Live Google Places results for this query</p>
               </article>
               <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-slate-500">Mapped density estimate</p>
+                  <p className="text-sm font-semibold text-slate-500">Search radius</p>
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-cyan-50 text-cyan-700"><BarChart3 size={18} /></span>
                 </div>
-                <p className="mt-3 text-3xl font-extrabold text-slate-900">{densityMetrics.density.toFixed(1)}<span className="ml-1 text-sm font-semibold text-slate-400">/ km²</span></p>
-                <p className="mt-1 text-xs text-slate-500">Across approximately {densityMetrics.areaKm2.toFixed(1)} km²</p>
+                <p className="mt-3 text-3xl font-extrabold text-slate-900">{searchedRadius >= 1000 ? `${searchedRadius / 1000} km` : `${searchedRadius} m`}</p>
+                <p className="mt-1 text-xs text-slate-500">Used to bias nearby results</p>
               </article>
               <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
                 <div className="flex items-center justify-between gap-3">
-                  <p className="text-sm font-semibold text-slate-500">Most common mapped category</p>
+                  <p className="text-sm font-semibold text-slate-500">Data source</p>
                   <span className="flex h-9 w-9 items-center justify-center rounded-xl bg-amber-50 text-amber-700"><Layers3 size={18} /></span>
                 </div>
-                <p className="mt-3 truncate text-xl font-extrabold text-slate-900">{densityMetrics.leadingCategory ? categoryLabel(densityMetrics.leadingCategory[0]) : "Not available"}</p>
-                <p className="mt-1 text-xs text-slate-500">{densityMetrics.leadingCategory ? `${densityMetrics.leadingCategory[1]} mapped records` : "No category details returned"} · {densityMetrics.categoryCount} categories</p>
+                <p className="mt-3 text-xl font-extrabold text-slate-900">Google Places</p>
+                <p className="mt-1 text-xs text-slate-500">Not a complete startup directory</p>
               </article>
             </section>
             <p className="mt-3 text-xs leading-5 text-slate-500">
-              Density is an estimate based on the mapped results returned for this search, not a complete count of every business in the area. OpenStreetMap coverage varies by location.
+              Google Places ranks matches based on your search words and selected area. Results are not a complete count of companies in that location.
             </p>
 
-            <section className="mt-8 overflow-hidden rounded-3xl border border-teal-100 bg-white shadow-sm">
-              <div className="flex flex-col justify-between gap-4 border-b border-slate-100 p-5 sm:flex-row sm:items-center sm:p-6">
+            <section className="mt-8 rounded-3xl border border-teal-100 bg-white p-6 shadow-sm">
+              <div className="flex items-start gap-3">
+                <span className="flex h-10 w-10 shrink-0 items-center justify-center rounded-xl bg-teal-50 text-teal-700"><Globe2 size={19} /></span>
                 <div>
-                  <div className="inline-flex items-center gap-2 text-sm font-bold text-teal-700">
-                    <Sparkles size={17} /> Gemini-powered competitor comparison
-                  </div>
-                  <h3 className="mt-2 text-xl font-extrabold text-slate-950">Turn mapped businesses into market insights</h3>
-                  <p className="mt-1 max-w-2xl text-sm leading-6 text-slate-500">
-                    Gemini will review the saved OpenStreetMap records, identify patterns and suggest opportunities to investigate.
+                  <h3 className="font-bold text-slate-900">Live company listings from Google Places</h3>
+                  <p className="mt-1 max-w-3xl text-sm leading-6 text-slate-600">
+                    These results are shown directly from Google Places and can’t be stored in startup reports, exported, or sent to AI comparison. Search history keeps only the search details and Google place IDs; run a saved search again to get fresh listings.
                   </p>
-                  <p className="mt-2 text-xs text-slate-500">
-                    {selectedStartupAnalysis
-                      ? `Linked startup: ${selectedStartupAnalysis.startup_name || "Untitled startup"}`
-                      : "No startup report linked. This will produce a general local-market overview."}
-                  </p>
+                  <button
+                    type="button"
+                    onClick={handleGenerateInsights}
+                    disabled
+                    className="mt-4 inline-flex cursor-not-allowed items-center gap-2 rounded-xl bg-slate-300 px-4 py-2.5 text-sm font-bold text-white"
+                    title="Google Places listings cannot be sent to AI comparison."
+                  >
+                    <Sparkles size={16} /> AI comparison unavailable for Places listings
+                  </button>
+                  {insightLoading && <p className="mt-2 text-xs text-slate-500">Loading comparison…</p>}
+                  {insightError && <p className="mt-2 text-xs text-rose-700">{insightError}</p>}
+                  {insightsCached && insightsGeneratedAt && <p className="mt-2 text-xs text-slate-500">A prior comparison exists from {formatDate(insightsGeneratedAt)}.</p>}
                 </div>
-                <button
-                  type="button"
-                  onClick={handleGenerateInsights}
-                  disabled={!searchId || !results.length || insightLoading}
-                  className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-600 px-5 py-3 text-sm font-bold text-white transition hover:bg-teal-700 disabled:cursor-not-allowed disabled:opacity-60"
-                >
-                  {insightLoading ? <LoaderCircle size={17} className="animate-spin" /> : <Sparkles size={17} />}
-                  {insightLoading ? "Analyzing mapped data..." : insights ? "Refresh AI comparison" : "Generate AI comparison"}
-                </button>
               </div>
-
-              {insightError && (
-                <div className="m-5 flex items-start gap-2 rounded-xl border border-rose-200 bg-rose-50 p-4 text-sm text-rose-700 sm:m-6">
-                  <AlertCircle size={17} className="mt-0.5 shrink-0" /> {insightError}
-                </div>
-              )}
-
-              {insightLoading && (
-                <div className="flex items-center gap-3 p-6 text-sm text-slate-500">
-                  <LoaderCircle size={19} className="animate-spin text-teal-600" />
-                  Gemini is analyzing up to 40 mapped business records alongside the category counts for this search.
-                </div>
-              )}
-
-              {insights && !insightLoading && (
-                <div className="space-y-6 p-5 sm:p-6">
-                  <div className="flex flex-col gap-3 sm:flex-row sm:items-start sm:justify-between">
-                    <div className="max-w-4xl">
-                      <p className="text-xs font-bold uppercase tracking-wider text-teal-700">AI market assessment</p>
-                      <p className="mt-2 text-sm leading-7 text-slate-700">{insights.summary}</p>
-                    </div>
-                    <div className="shrink-0 rounded-2xl border border-teal-100 bg-teal-50 px-4 py-3">
-                      <p className="text-[10px] font-bold uppercase tracking-wider text-teal-800">Competition signal</p>
-                      <p className="mt-1 text-xl font-extrabold text-teal-800">{insights.competitionSignal || "Insufficient data"}</p>
-                    </div>
-                  </div>
-
-                  {insights.competitionSignalReason && (
-                    <p className="-mt-3 text-xs leading-5 text-slate-500">{insights.competitionSignalReason}</p>
-                  )}
-
-                  <div className="grid gap-3 sm:grid-cols-2">
-                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Records considered</p>
-                      <p className="mt-2 text-2xl font-extrabold text-slate-900">{insights.businessRecordsConsidered ?? 0}<span className="ml-1 text-sm font-semibold text-slate-400">/ {insights.totalMappedRecords ?? results.length}</span></p>
-                      <p className="mt-1 text-xs text-slate-500">Detailed mapped records supplied to Gemini</p>
-                    </div>
-                    <div className="rounded-2xl border border-slate-200 bg-slate-50 p-4">
-                      <p className="text-xs font-bold uppercase tracking-wider text-slate-500">Analysis type</p>
-                      <p className="mt-2 text-base font-bold text-slate-900">{insights.analysisType === "startup_comparison" ? "Linked startup comparison" : "General market overview"}</p>
-                      <p className="mt-1 text-xs text-slate-500">{insights.linkedStartupName || "No startup report linked"}</p>
-                    </div>
-                  </div>
-
-                  <div className="grid gap-5 lg:grid-cols-2">
-                    <div>
-                      <h4 className="flex items-center gap-2 text-sm font-extrabold text-slate-900"><BarChart3 size={16} className="text-teal-700" /> Observed patterns</h4>
-                      {Array.isArray(insights.observations) && insights.observations.length ? (
-                        <ul className="mt-3 space-y-2">
-                          {insights.observations.map((item, index) => <li key={index} className="rounded-xl bg-slate-50 px-4 py-3 text-sm leading-6 text-slate-700">{item}</li>)}
-                        </ul>
-                      ) : <p className="mt-2 text-sm text-slate-500">No observations returned.</p>}
-                    </div>
-                    <div>
-                      <h4 className="flex items-center gap-2 text-sm font-extrabold text-slate-900"><Target size={16} className="text-teal-700" /> Possible mapped comparables</h4>
-                      {Array.isArray(insights.possibleComparables) && insights.possibleComparables.length ? (
-                        <ul className="mt-3 space-y-2">
-                          {insights.possibleComparables.map((item, index) => <li key={`${item.name}-${index}`} className="rounded-xl border border-slate-200 px-4 py-3"><p className="text-sm font-bold text-slate-900">{item.name}</p><p className="mt-1 text-xs text-slate-500">{categoryLabel(item.category)} · {distanceLabel(item.distanceMeters)}</p><p className="mt-2 text-sm leading-6 text-slate-700">{item.reason}</p></li>)}
-                        </ul>
-                      ) : <p className="mt-2 text-sm text-slate-500">No specific comparable could be selected from the supplied records.</p>}
-                    </div>
-                    <div>
-                      <h4 className="flex items-center gap-2 text-sm font-extrabold text-slate-900"><Lightbulb size={16} className="text-amber-600" /> Opportunity ideas to validate</h4>
-                      {Array.isArray(insights.opportunityIdeas) && insights.opportunityIdeas.length ? (
-                        <ul className="mt-3 space-y-2">{insights.opportunityIdeas.map((item, index) => <li key={index} className="rounded-xl border border-amber-100 bg-amber-50/60 px-4 py-3 text-sm leading-6 text-slate-700">{item}</li>)}</ul>
-                      ) : <p className="mt-2 text-sm text-slate-500">No opportunity ideas returned.</p>}
-                    </div>
-                    <div>
-                      <h4 className="flex items-center gap-2 text-sm font-extrabold text-slate-900"><Target size={16} className="text-emerald-700" /> Recommended next steps</h4>
-                      {Array.isArray(insights.recommendedActions) && insights.recommendedActions.length ? (
-                        <ol className="mt-3 space-y-2">{insights.recommendedActions.map((item, index) => <li key={index} className="flex gap-3 rounded-xl bg-emerald-50/60 px-4 py-3 text-sm leading-6 text-slate-700"><span className="font-extrabold text-emerald-700">{index + 1}.</span><span>{item}</span></li>)}</ol>
-                      ) : <p className="mt-2 text-sm text-slate-500">No next steps returned.</p>}
-                    </div>
-                  </div>
-
-                  {Array.isArray(insights.limitations) && insights.limitations.length > 0 && (
-                    <div className="rounded-xl border border-amber-200 bg-amber-50 p-4">
-                      <h4 className="flex items-center gap-2 text-xs font-extrabold uppercase tracking-wider text-amber-900"><ShieldAlert size={15} /> Data limitations</h4>
-                      <ul className="mt-2 space-y-1">{insights.limitations.map((item, index) => <li key={index} className="text-xs leading-5 text-amber-900">• {item}</li>)}</ul>
-                    </div>
-                  )}
-
-                  <div className="flex flex-col justify-between gap-2 border-t border-slate-100 pt-4 text-[11px] text-slate-400 sm:flex-row">
-                    <span>{insightsCached ? "Loaded saved AI insights" : "Generated by Gemini"}{insightsGeneratedAt ? ` · ${formatDate(insightsGeneratedAt)}` : ""}</span>
-                    <span>AI interpretations are hypotheses, not verified business facts. Reviews and ratings are not included.</span>
-                  </div>
-                </div>
-              )}
             </section>
 
             <div className="mt-7">
               <div className="mb-4 flex flex-col justify-between gap-3 sm:flex-row sm:items-end">
                 <div>
                   <h3 className="text-lg font-extrabold text-slate-900">Business cards</h3>
-                  <p className="mt-1 text-xs text-slate-500">Select a card to focus its marker, or select a marker to highlight its card. Marker numbers match the comparison table.</p>
+                  <p className="mt-1 text-xs text-slate-500">Select a listing to highlight the matching row in the comparison table.</p>
                 </div>
                 <div className="grid gap-2 sm:grid-cols-2">
                   <label className="block">
@@ -1551,8 +1341,7 @@ export default function CompetitorAnalysis() {
                       onChange={(event) => setSortOrder(event.target.value)}
                       className="w-full min-w-44 rounded-xl border border-slate-200 bg-white px-3 py-2.5 text-sm text-slate-700 outline-none focus:border-teal-500 focus:ring-4 focus:ring-teal-500/10"
                     >
-                      <option value="nearest">Nearest first</option>
-                      <option value="farthest">Farthest first</option>
+                      <option value="nearest">Search relevance</option>
                       <option value="name">Name A–Z</option>
                     </select>
                   </label>
@@ -1560,9 +1349,9 @@ export default function CompetitorAnalysis() {
               </div>
 
               <div className="mb-3 flex items-center justify-between gap-3 text-xs text-slate-500">
-                <span>Showing {visibleResults.length} of {results.length} mapped businesses in the table and cards</span>
+                <span>Showing {visibleResults.length} of {results.length} Google Places listings</span>
                 {activeBusinessId && (
-                  <button type="button" onClick={() => setActiveBusinessId(null)} className="font-semibold text-teal-700 hover:text-teal-900">Clear map selection</button>
+                  <button type="button" onClick={() => setActiveBusinessId(null)} className="font-semibold text-teal-700 hover:text-teal-900">Clear selection</button>
                 )}
               </div>
 
@@ -1572,11 +1361,11 @@ export default function CompetitorAnalysis() {
                     <div>
                       <h4 className="text-base font-extrabold text-slate-900">Competitor comparison table</h4>
                       <p className="mt-1 text-xs text-slate-500">
-                        Compare the mapped business details side by side. The row numbers match the map markers and cards.
+                        Compare company and place details side by side. The row numbers match the map markers and cards.
                       </p>
                     </div>
                     <span className="inline-flex w-fit items-center rounded-full bg-teal-50 px-3 py-1 text-xs font-bold text-teal-800">
-                      {visibleResults.length} businesses
+                      {visibleResults.length} records
                     </span>
                   </div>
 
@@ -1585,12 +1374,9 @@ export default function CompetitorAnalysis() {
                       <thead className="bg-slate-50 text-[11px] uppercase tracking-wide text-slate-500">
                         <tr>
                           <th scope="col" className="w-16 px-4 py-3 font-bold">#</th>
-                          <th scope="col" className="min-w-48 px-4 py-3 font-bold">Business</th>
+                          <th scope="col" className="min-w-48 px-4 py-3 font-bold">Company / place</th>
                           <th scope="col" className="min-w-32 px-4 py-3 font-bold">Category</th>
-                          <th scope="col" className="min-w-28 px-4 py-3 font-bold">Distance</th>
                           <th scope="col" className="min-w-52 px-4 py-3 font-bold">Address</th>
-                          <th scope="col" className="min-w-48 px-4 py-3 font-bold">Contact</th>
-                          <th scope="col" className="min-w-44 px-4 py-3 font-bold">Opening hours</th>
                           <th scope="col" className="min-w-36 px-4 py-3 text-right font-bold">Actions</th>
                         </tr>
                       </thead>
@@ -1599,9 +1385,7 @@ export default function CompetitorAnalysis() {
                           const originalIndex = results.indexOf(business);
                           const key = getBusinessKey(business, originalIndex);
                           const isSelected = activeBusinessId === key;
-                          const sourceUrl = business.sourceUrl || (
-                            business.osmId ? `https://www.openstreetmap.org/${business.osmId}` : null
-                          );
+                          const sourceUrl = business.sourceUrl || null;
 
                           return (
                             <tr
@@ -1614,36 +1398,13 @@ export default function CompetitorAnalysis() {
                                 </span>
                               </td>
                               <td className="px-4 py-3 align-top">
-                                <p className="font-bold text-slate-900">{business.name || "Unnamed mapped business"}</p>
-                                <p className="mt-1 text-[11px] text-slate-400">OSM record: {business.osmId || "ID unavailable"}</p>
+                                <p className="font-bold text-slate-900">{business.name || "Unnamed record"}</p>
+                                <p className="mt-1 text-[11px] text-slate-400">{business.source || "Google Places"}</p>
+                                {business.description && <p className="mt-1 max-w-64 text-xs leading-5 text-slate-600">{business.description}</p>}
                               </td>
                               <td className="px-4 py-3 align-top text-slate-700">{categoryLabel(business.category)}</td>
-                              <td className="px-4 py-3 align-top whitespace-nowrap text-slate-700">
-                                {business.distanceMeters != null ? distanceLabel(business.distanceMeters) : "Not available"}
-                              </td>
                               <td className="px-4 py-3 align-top text-slate-600">
-                                <span className="block max-w-64 whitespace-normal">{business.address || "Not listed in OpenStreetMap"}</span>
-                              </td>
-                              <td className="px-4 py-3 align-top">
-                                <div className="flex max-w-52 flex-col gap-1.5">
-                                  {business.phone ? (
-                                    <a href={`tel:${String(business.phone).replace(/[^+\d]/g, "")}`} className="w-fit text-xs font-semibold text-teal-700 hover:underline">
-                                      {business.phone}
-                                    </a>
-                                  ) : (
-                                    <span className="text-xs text-slate-400">Phone not listed</span>
-                                  )}
-                                  {business.website ? (
-                                    <a href={business.website} target="_blank" rel="noreferrer" className="max-w-48 truncate text-xs font-semibold text-teal-700 hover:underline" title={business.website}>
-                                      Website
-                                    </a>
-                                  ) : (
-                                    <span className="text-xs text-slate-400">Website not listed</span>
-                                  )}
-                                </div>
-                              </td>
-                              <td className="px-4 py-3 align-top text-xs leading-5 text-slate-600">
-                                <span className="block max-w-48 whitespace-normal">{business.openingHours || "Not listed"}</span>
+                                <span className="block max-w-64 whitespace-normal">{business.address || "Address not listed by source"}</span>
                               </td>
                               <td className="px-4 py-3 text-right align-top">
                                 <div className="inline-flex flex-col items-end gap-2">
@@ -1652,11 +1413,19 @@ export default function CompetitorAnalysis() {
                                     onClick={() => selectBusiness(business, "table", originalIndex)}
                                     className={`inline-flex items-center gap-1.5 rounded-lg border px-3 py-2 text-xs font-bold transition ${isSelected ? "border-teal-600 bg-teal-600 text-white" : "border-teal-100 text-teal-700 hover:bg-teal-50"}`}
                                   >
-                                    <Crosshair size={13} /> {isSelected ? "Selected" : "Locate on map"}
+                                    <Crosshair size={13} /> {isSelected ? "Selected" : "Select listing"}
+                                  </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewReviews(business)}
+                                    disabled={reviewLoading}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 disabled:opacity-60"
+                                  >
+                                    <Star size={12} /> {reviewLoading && reviewPlaceId === business.placeId ? "Loading reviews…" : reviewPlaceId === business.placeId ? "Hide reviews" : "View reviews"}
                                   </button>
                                   {sourceUrl && (
                                     <a href={sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-teal-700">
-                                      Open OSM <ExternalLink size={11} />
+                                      Open in Google Maps <ExternalLink size={11} />
                                     </a>
                                   )}
                                 </div>
@@ -1669,8 +1438,72 @@ export default function CompetitorAnalysis() {
                   </div>
 
                   <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-[11px] leading-5 text-slate-500">
-                    Information is shown only when it is available in OpenStreetMap. Missing phone numbers, websites and opening hours are not inferred. Ratings and customer reviews are not provided by this data source.
+                    Company details appear only when published by the listed source. Missing contact details are not inferred. Verify company status and location before relying on a result.
                   </div>
+                </section>
+              )}
+
+              {reviewPlaceId && (
+                <section className="mb-6 rounded-2xl border border-teal-100 bg-white p-5 shadow-sm" aria-live="polite">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-teal-700">Google Maps reviews</p>
+                      <h4 className="mt-1 text-lg font-extrabold text-slate-900">{reviewPlace?.name || results.find((item) => item.placeId === reviewPlaceId)?.name || "Listing reviews"}</h4>
+                    </div>
+                    <button type="button" onClick={closeReviews} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Close</button>
+                  </div>
+                  {reviewLoading && <p className="mt-4 text-sm text-slate-600">Loading reviews from Google…</p>}
+                  {reviewError && <p className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{reviewError}</p>}
+                  {reviewPlace && (
+                    <>
+                      <div className="mt-4 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                        {reviewPlace.rating !== null && <span className="inline-flex items-center gap-1 font-bold"><Star size={16} className="fill-amber-400 text-amber-500" /> {reviewPlace.rating.toFixed(1)}</span>}
+                        {reviewPlace.userRatingCount !== null && <span>· {reviewPlace.userRatingCount} Google ratings</span>}
+                        <span className="text-slate-500">Reviews are in Google’s relevance order; Google returns up to five.</span>
+                      </div>
+
+                      {reviewPlace.reviewSummary?.text && (
+                        <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-slate-800">
+                          <h5 className="font-bold">Review summary</h5>
+                          <p className="mt-1">{reviewPlace.reviewSummary.text.text || reviewPlace.reviewSummary.text}</p>
+                          {reviewPlace.reviewSummary.disclosureText && <p className="mt-2 text-xs text-slate-600">{reviewPlace.reviewSummary.disclosureText.text || reviewPlace.reviewSummary.disclosureText}</p>}
+                          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-teal-800">
+                            <a href="https://support.google.com/local-listings/answer/9851099" target="_blank" rel="noreferrer" className="hover:underline">About this summary</a>
+                            {reviewPlace.reviewSummary.flagContentUri && <a href={reviewPlace.reviewSummary.flagContentUri} target="_blank" rel="noreferrer" className="hover:underline">Report summary</a>}
+                            {reviewPlace.reviewSummary.reviewsUri && <a href={reviewPlace.reviewSummary.reviewsUri} target="_blank" rel="noreferrer" className="hover:underline">See reviews</a>}
+                          </div>
+                        </div>
+                      )}
+
+                      {reviewPlace.reviews?.length ? (
+                        <div className="mt-4 space-y-3">
+                          {reviewPlace.reviews.slice(0, 5).map((review, index) => {
+                            const author = review.authorAttribution || {};
+                            return (
+                              <article key={`${review.googleMapsUri || author.uri || index}`} className="rounded-xl border border-slate-200 p-4">
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    {author.photoUri && <img src={author.photoUri} alt="" className="h-9 w-9 rounded-full object-cover" referrerPolicy="no-referrer" />}
+                                    <div className="min-w-0">
+                                      {author.uri ? <a href={author.uri} target="_blank" rel="noreferrer" className="font-semibold text-slate-900 hover:text-teal-700">{author.displayName || "Google reviewer"}</a> : <p className="font-semibold text-slate-900">{author.displayName || "Google reviewer"}</p>}
+                                      {review.relativePublishTimeDescription && <p className="text-xs text-slate-500">{review.relativePublishTimeDescription}</p>}
+                                    </div>
+                                  </div>
+                                  {review.rating !== undefined && <span className="inline-flex shrink-0 items-center gap-1 text-sm font-bold text-slate-800"><Star size={14} className="fill-amber-400 text-amber-500" />{review.rating}</span>}
+                                </div>
+                                {review.text?.text && <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-700">{review.text.text}</p>}
+                                <div className="mt-3 flex flex-wrap gap-4 text-xs font-semibold text-teal-800">
+                                  {review.googleMapsUri && <a href={review.googleMapsUri} target="_blank" rel="noreferrer" className="hover:underline">View review on Google Maps</a>}
+                                  {review.flagContentUri && <a href={review.flagContentUri} target="_blank" rel="noreferrer" className="hover:underline">Report review</a>}
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      ) : <p className="mt-4 text-sm text-slate-600">Google returned the rating count but no review text snippets for this listing. Open the listing in Google Maps to read any reviews available there.</p>}
+                      <p className="mt-4 text-xs text-slate-500">Reviews and rating are provided by Google Maps. <a href={reviewPlace.googleMapsUri} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open listing in Google Maps</a></p>
+                    </>
+                  )}
                 </section>
               )}
 
@@ -1692,7 +1525,7 @@ export default function CompetitorAnalysis() {
                 </div>
               ) : (
                 <div className="rounded-2xl border border-slate-200 bg-white p-10 text-center text-sm text-slate-500">
-                  No businesses match this category filter. Choose another category.
+                  {results.length ? "No businesses match this category filter. Choose another category." : "No Google Places matches found. Try “software companies”, “IT companies”, or a broader area."}
                 </div>
               )}
             </div>
