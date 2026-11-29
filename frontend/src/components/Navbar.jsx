@@ -1,7 +1,7 @@
 import { useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { useNavigate } from "react-router-dom";
-import { Menu, X, Home, LayoutDashboard, Rocket, Search, LogOut, UserCircle, Sparkles, ChevronRight, BookOpen } from "lucide-react";
+import { Menu, X, Home, LayoutDashboard, Rocket, Search, LogOut, UserCircle, Sparkles, ChevronRight } from "lucide-react";
 
 export default function Navbar() {
   const { user, isLoggedIn, logout } = useAuth();
@@ -29,7 +29,7 @@ export default function Navbar() {
           <div className="mb-4 rounded-2xl bg-gradient-to-br from-[#142f43] via-[#155b5b] to-[#078477] p-4 text-white shadow-lg"><div className="flex items-center gap-2 text-xs font-bold uppercase tracking-[0.16em] text-lime-200"><Sparkles size={14} /> {isLoggedIn ? "Founder workspace" : "Explore StartForge"}</div><p className="mt-2 text-lg font-bold">{isLoggedIn ? user?.name || "Welcome back" : "Build your next tech idea"}</p><p className="mt-1 text-xs leading-5 text-teal-50">Plan, validate and launch a technology startup.</p></div>
           <nav className="flex-1 space-y-5 overflow-y-auto">
             <div><p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Workspace</p><button className={itemClass} onClick={() => go(homePath)}><Home size={18} /> Home <ChevronRight className="ml-auto" size={15} /></button>{isLoggedIn && <button className={itemClass} onClick={() => go("/dashboard")}><LayoutDashboard size={18} /> Dashboard <ChevronRight className="ml-auto" size={15} /></button>}</div>
-            {isLoggedIn && <div><p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Tech startup toolkit</p><button className={itemClass} onClick={() => go("/dashboard/analyze")}><Rocket size={18} /> Startup idea assessment <ChevronRight className="ml-auto" size={15} /></button><button className={itemClass} onClick={() => go("/dashboard/competitors")}><Search size={18} /> Competitor intelligence <ChevronRight className="ml-auto" size={15} /></button><button className={itemClass} onClick={() => go("/dashboard/analyze")}><BookOpen size={18} /> Founder guide <ChevronRight className="ml-auto" size={15} /></button></div>}
+            {isLoggedIn && <div><p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Tech startup toolkit</p><button className={itemClass} onClick={() => go("/dashboard/analyze")}><Rocket size={18} /> Startup idea assessment <ChevronRight className="ml-auto" size={15} /></button><button className={itemClass} onClick={() => go("/dashboard/competitors")}><Search size={18} /> Competitor intelligence <ChevronRight className="ml-auto" size={15} /></button></div>}
             {!isLoggedIn && <div><p className="mb-2 px-3 text-[10px] font-bold uppercase tracking-[0.16em] text-slate-400">Discover</p><button className={itemClass} onClick={() => go("/register")}>Founder toolkit</button></div>}
           </nav>
           <div className="border-t border-slate-100 pt-3">{isLoggedIn ? <button onClick={handleLogout} className="flex w-full items-center gap-3 rounded-xl px-4 py-3 text-sm font-semibold text-rose-600 transition hover:bg-rose-50"><LogOut size={18} /> Logout</button> : <button onClick={() => go("/register")} className="flex w-full items-center justify-center gap-2 rounded-xl bg-teal-700 px-4 py-3 text-sm font-bold text-white transition hover:bg-teal-800">Create an account <ChevronRight size={16} /></button>}</div>
