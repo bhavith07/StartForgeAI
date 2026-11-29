@@ -1,12 +1,13 @@
 import express from "express";
 import { authenticateToken } from "../middleware/authMiddleware.js";
 import { geocodeLocation } from "../services/geocodingService.js";
-import { searchGooglePlaces } from "../services/googlePlacesService.js";
+import { searchGooglePlaces, getGooglePlaceReviews } from "../services/googlePlacesService.js";
 import {
   createCompetitorSearch,
   getUserCompetitorSearches,
   getCompetitorSearchById,
   saveCompetitorInsights,
+  userHasSearchedPlace,
 } from "../models/CompetitorSearch.js";
 import { getAnalysisById } from "../models/StartupAnalysis.js";
 import { generateCompetitorInsights } from "../services/competitorInsightService.js";
@@ -15,6 +16,34 @@ import { saveIndustryCompetitorResearch } from "../models/IndustryCompetitorRese
 
 const router = express.Router();
 const ALLOWED_RADII = [500, 1000, 2000, 3000, 5000, 10000];
+
+router.post("/reviews", authenticateToken, async (req, res) => {
+  try {
+    const placeId = String(req.body?.placeId || "").trim();
+    if (!placeId || placeId.length > 200) {
+      return res.status(400).json({ success: false, message: "A valid Google place ID is required." });
+    }
+    if (!await userHasSearchedPlace(Number(req.user.userId), placeId)) {
+      return res.status(404).json({ success: false, message: "Run a fresh Places search before opening reviews for this listing." });
+    }
+    const place = await getGooglePlaceReviews(placeId);
+    return res.json({
+      success: true,
+      place: {
+        id: place.id,
+        name: place.displayName?.text || "Google Maps listing",
+        rating: place.rating ?? null,
+        userRatingCount: place.userRatingCount ?? null,
+        googleMapsUri: place.googleMapsUri || `https://www.google.com/maps/search/?api=1&query_place_id=${encodeURIComponent(placeId)}`,
+        reviews: Array.isArray(place.reviews) ? place.reviews : [],
+        reviewSummary: place.reviewSummary || null,
+      },
+    });
+  } catch (error) {
+    console.error("Google Places reviews error:", error);
+    return res.status(error.status || 502).json({ success: false, message: error.message || "Unable to load reviews right now." });
+  }
+});
 
 
 router.post("/industry-search", authenticateToken, async (req, res) => {

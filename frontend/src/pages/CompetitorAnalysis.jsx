@@ -22,6 +22,7 @@ import {
   BarChart3,
   Sparkles,
   FileDown,
+  Star,
 } from "lucide-react";
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
@@ -790,6 +791,11 @@ export default function CompetitorAnalysis() {
   const [insightsGeneratedAt, setInsightsGeneratedAt] = useState(null);
   const [pdfExporting, setPdfExporting] = useState(false);
   const [pdfExportError, setPdfExportError] = useState("");
+  const [reviewPlaceId, setReviewPlaceId] = useState(null);
+  const [reviewPlace, setReviewPlace] = useState(null);
+  const [reviewLoading, setReviewLoading] = useState(false);
+  const [reviewError, setReviewError] = useState("");
+  const reviewRequestRef = useRef(0);
 
   const loadHistory = useCallback(async () => {
     if (!token) return;
@@ -828,6 +834,7 @@ export default function CompetitorAnalysis() {
 
   async function handleSearch(event) {
     event.preventDefault();
+    closeReviews();
     setError("");
     setInsightError("");
     setInsights(null);
@@ -922,6 +929,46 @@ export default function CompetitorAnalysis() {
     } finally {
       setInsightLoading(false);
     }
+  }
+
+  async function handleViewReviews(business) {
+    const placeId = String(business?.placeId || "");
+    if (!placeId) return;
+    if (reviewPlaceId === placeId) {
+      closeReviews();
+      return;
+    }
+    const requestId = reviewRequestRef.current + 1;
+    reviewRequestRef.current = requestId;
+    setReviewPlaceId(placeId);
+    setReviewPlace(null);
+    setReviewError("");
+    if (!token) {
+      setReviewError("Your login session is unavailable. Please log in again.");
+      return;
+    }
+    try {
+      setReviewLoading(true);
+      const response = await fetch(`${API_BASE}/api/competitors/reviews`, {
+        method: "POST",
+        headers: { Authorization: `Bearer ${token}`, "Content-Type": "application/json" },
+        body: JSON.stringify({ placeId }),
+      });
+      const data = await parseResponse(response);
+      if (reviewRequestRef.current === requestId) setReviewPlace(data.place || null);
+    } catch (err) {
+      if (reviewRequestRef.current === requestId) setReviewError(err.message || "Unable to load Google reviews.");
+    } finally {
+      if (reviewRequestRef.current === requestId) setReviewLoading(false);
+    }
+  }
+
+  function closeReviews() {
+    reviewRequestRef.current += 1;
+    setReviewPlaceId(null);
+    setReviewPlace(null);
+    setReviewError("");
+    setReviewLoading(false);
   }
 
   async function handleExportPdf() {
@@ -1368,6 +1415,14 @@ export default function CompetitorAnalysis() {
                                   >
                                     <Crosshair size={13} /> {isSelected ? "Selected" : "Select listing"}
                                   </button>
+                                  <button
+                                    type="button"
+                                    onClick={() => handleViewReviews(business)}
+                                    disabled={reviewLoading}
+                                    className="inline-flex items-center gap-1 text-[11px] font-semibold text-teal-700 hover:text-teal-900 disabled:opacity-60"
+                                  >
+                                    <Star size={12} /> {reviewLoading && reviewPlaceId === business.placeId ? "Loading reviews…" : reviewPlaceId === business.placeId ? "Hide reviews" : "View reviews"}
+                                  </button>
                                   {sourceUrl && (
                                     <a href={sourceUrl} target="_blank" rel="noreferrer" className="inline-flex items-center gap-1 text-[11px] font-semibold text-slate-500 hover:text-teal-700">
                                       Open in Google Maps <ExternalLink size={11} />
@@ -1385,6 +1440,70 @@ export default function CompetitorAnalysis() {
                   <div className="border-t border-slate-100 bg-slate-50/70 px-5 py-3 text-[11px] leading-5 text-slate-500">
                     Company details appear only when published by the listed source. Missing contact details are not inferred. Verify company status and location before relying on a result.
                   </div>
+                </section>
+              )}
+
+              {reviewPlaceId && (
+                <section className="mb-6 rounded-2xl border border-teal-100 bg-white p-5 shadow-sm" aria-live="polite">
+                  <div className="flex flex-wrap items-start justify-between gap-3">
+                    <div>
+                      <p className="text-xs font-bold uppercase tracking-wider text-teal-700">Google Maps reviews</p>
+                      <h4 className="mt-1 text-lg font-extrabold text-slate-900">{reviewPlace?.name || results.find((item) => item.placeId === reviewPlaceId)?.name || "Listing reviews"}</h4>
+                    </div>
+                    <button type="button" onClick={closeReviews} className="rounded-lg border border-slate-200 px-3 py-2 text-xs font-semibold text-slate-600 hover:bg-slate-50">Close</button>
+                  </div>
+                  {reviewLoading && <p className="mt-4 text-sm text-slate-600">Loading reviews from Google…</p>}
+                  {reviewError && <p className="mt-4 rounded-lg bg-rose-50 p-3 text-sm text-rose-700">{reviewError}</p>}
+                  {reviewPlace && (
+                    <>
+                      <div className="mt-4 flex flex-wrap items-center gap-2 text-sm text-slate-700">
+                        {reviewPlace.rating !== null && <span className="inline-flex items-center gap-1 font-bold"><Star size={16} className="fill-amber-400 text-amber-500" /> {reviewPlace.rating.toFixed(1)}</span>}
+                        {reviewPlace.userRatingCount !== null && <span>· {reviewPlace.userRatingCount} Google ratings</span>}
+                        <span className="text-slate-500">Reviews are in Google’s relevance order; Google returns up to five.</span>
+                      </div>
+
+                      {reviewPlace.reviewSummary?.text && (
+                        <div className="mt-4 rounded-xl border border-blue-100 bg-blue-50 p-4 text-sm leading-6 text-slate-800">
+                          <h5 className="font-bold">Review summary</h5>
+                          <p className="mt-1">{reviewPlace.reviewSummary.text.text || reviewPlace.reviewSummary.text}</p>
+                          {reviewPlace.reviewSummary.disclosureText && <p className="mt-2 text-xs text-slate-600">{reviewPlace.reviewSummary.disclosureText.text || reviewPlace.reviewSummary.disclosureText}</p>}
+                          <div className="mt-2 flex flex-wrap gap-x-4 gap-y-1 text-xs font-semibold text-teal-800">
+                            <a href="https://support.google.com/local-listings/answer/9851099" target="_blank" rel="noreferrer" className="hover:underline">About this summary</a>
+                            {reviewPlace.reviewSummary.flagContentUri && <a href={reviewPlace.reviewSummary.flagContentUri} target="_blank" rel="noreferrer" className="hover:underline">Report summary</a>}
+                            {reviewPlace.reviewSummary.reviewsUri && <a href={reviewPlace.reviewSummary.reviewsUri} target="_blank" rel="noreferrer" className="hover:underline">See reviews</a>}
+                          </div>
+                        </div>
+                      )}
+
+                      {reviewPlace.reviews?.length ? (
+                        <div className="mt-4 space-y-3">
+                          {reviewPlace.reviews.slice(0, 5).map((review, index) => {
+                            const author = review.authorAttribution || {};
+                            return (
+                              <article key={`${review.googleMapsUri || author.uri || index}`} className="rounded-xl border border-slate-200 p-4">
+                                <div className="flex items-start justify-between gap-3">
+                                  <div className="flex min-w-0 items-center gap-3">
+                                    {author.photoUri && <img src={author.photoUri} alt="" className="h-9 w-9 rounded-full object-cover" referrerPolicy="no-referrer" />}
+                                    <div className="min-w-0">
+                                      {author.uri ? <a href={author.uri} target="_blank" rel="noreferrer" className="font-semibold text-slate-900 hover:text-teal-700">{author.displayName || "Google reviewer"}</a> : <p className="font-semibold text-slate-900">{author.displayName || "Google reviewer"}</p>}
+                                      {review.relativePublishTimeDescription && <p className="text-xs text-slate-500">{review.relativePublishTimeDescription}</p>}
+                                    </div>
+                                  </div>
+                                  {review.rating !== undefined && <span className="inline-flex shrink-0 items-center gap-1 text-sm font-bold text-slate-800"><Star size={14} className="fill-amber-400 text-amber-500" />{review.rating}</span>}
+                                </div>
+                                {review.text?.text && <p className="mt-3 whitespace-pre-line text-sm leading-6 text-slate-700">{review.text.text}</p>}
+                                <div className="mt-3 flex flex-wrap gap-4 text-xs font-semibold text-teal-800">
+                                  {review.googleMapsUri && <a href={review.googleMapsUri} target="_blank" rel="noreferrer" className="hover:underline">View review on Google Maps</a>}
+                                  {review.flagContentUri && <a href={review.flagContentUri} target="_blank" rel="noreferrer" className="hover:underline">Report review</a>}
+                                </div>
+                              </article>
+                            );
+                          })}
+                        </div>
+                      ) : <p className="mt-4 text-sm text-slate-600">Google has no review snippets available for this listing.</p>}
+                      <p className="mt-4 text-xs text-slate-500">Reviews and rating are provided by Google Maps. <a href={reviewPlace.googleMapsUri} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open listing in Google Maps</a></p>
+                    </>
+                  )}
                 </section>
               )}
 

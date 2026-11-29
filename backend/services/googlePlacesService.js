@@ -9,6 +9,36 @@ const FIELD_MASK = [
 ].join(",");
 
 const SOFTWARE_CATEGORY = /\b(software|tech|technology|it company|it companies|startup|startups|saas)\b/i;
+const PLACE_DETAILS_FIELDS = [
+  "id", "displayName", "rating", "userRatingCount", "googleMapsUri",
+  "reviews.rating", "reviews.text", "reviews.relativePublishTimeDescription",
+  "reviews.authorAttribution", "reviews.googleMapsUri", "reviews.flagContentUri",
+  "reviewSummary.text", "reviewSummary.disclosureText",
+  "reviewSummary.flagContentUri", "reviewSummary.reviewsUri",
+].join(",");
+
+export async function getGooglePlaceReviews(placeId) {
+  const apiKey = process.env.PLACES_API_KEY || process.env.GOOGLE_PLACES_API_KEY;
+  if (!apiKey) {
+    const error = new Error("Add PLACES_API_KEY to backend/.env and restart the backend.");
+    error.status = 500;
+    throw error;
+  }
+  const cleanId = String(placeId || "").replace(/^places\//, "").trim();
+  const response = await fetch(`https://places.googleapis.com/v1/places/${encodeURIComponent(cleanId)}`, {
+    headers: { "X-Goog-Api-Key": apiKey, "X-Goog-FieldMask": PLACE_DETAILS_FIELDS },
+    signal: AbortSignal.timeout(15000),
+  });
+  const payload = await response.json().catch(() => ({}));
+  if (!response.ok) {
+    const error = new Error(response.status === 403
+      ? "Google Places could not return reviews. Check Places API access, billing, and the backend API key."
+      : `Google Places review lookup failed (HTTP ${response.status})${payload.error?.message ? `: ${payload.error.message}` : "."}`);
+    error.status = response.status === 429 ? 429 : 502;
+    throw error;
+  }
+  return payload;
+}
 
 function haversineMeters(a, b) {
   const radians = (degrees) => (degrees * Math.PI) / 180;
