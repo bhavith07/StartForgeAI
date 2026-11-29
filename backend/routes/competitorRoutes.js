@@ -1,8 +1,7 @@
 import express from "express";
 import { authenticateToken } from "../middleware/authMiddleware.js";
 import { geocodeLocation } from "../services/geocodingService.js";
-import { searchOverpass } from "../services/overpassService.js";
-import { isTechnologyCompetitorCategory, searchWikidataTechCompanies } from "../services/wikidataCompetitorService.js";
+import { searchGooglePlaces } from "../services/googlePlacesService.js";
 import {
   createCompetitorSearch,
   getUserCompetitorSearches,
@@ -101,46 +100,12 @@ router.post("/search", authenticateToken, async (req, res) => {
     }
 
     const point = await geocodeLocation(cleanLocation);
-    const found = await searchOverpass({
+    const found = await searchGooglePlaces({
       latitude: point.latitude,
       longitude: point.longitude,
       radiusMeters: radius,
       category: cleanCategory,
     });
-
-    let knowledgeBaseResults = [];
-    let wikidataError = null;
-    if (isTechnologyCompetitorCategory(cleanCategory)) {
-      try {
-        const wikidata = await searchWikidataTechCompanies({
-          latitude: point.latitude,
-          longitude: point.longitude,
-          radiusMeters: radius,
-          category: cleanCategory,
-        });
-        knowledgeBaseResults = wikidata.results;
-      } catch (error) {
-        wikidataError = error.message;
-        console.warn("Wikidata nearby company search failed:", error.message);
-      }
-    }
-
-    const seenCompanies = new Set();
-    const combinedResults = [...found.results, ...knowledgeBaseResults].filter((company) => {
-      const key = String(company.name || "").trim().toLowerCase();
-      if (!key || seenCompanies.has(key)) return false;
-      seenCompanies.add(key);
-      return true;
-    }).sort((a, b) => (a.distanceMeters ?? Number.MAX_SAFE_INTEGER) - (b.distanceMeters ?? Number.MAX_SAFE_INTEGER));
-    const wikidataWasQueried = isTechnologyCompetitorCategory(cleanCategory);
-    const combinedProvider = wikidataWasQueried
-      ? "OpenStreetMap via Overpass + Wikidata"
-      : found.provider;
-    const combinedNotice = wikidataWasQueried
-      ? wikidataError
-        ? `${combinedResults.length ? "OpenStreetMap matches are shown" : "No matching tech companies were found in the mapped OpenStreetMap records"}. Wikidata could not be reached (${wikidataError}); retry later. OpenStreetMap only includes places tagged by contributors, so zero results does not mean there are no tech companies nearby.`
-        : "Results combine mapped OpenStreetMap offices with technology companies and startups recorded in Wikidata. Both sources have incomplete coverage; this is not a complete startup directory."
-      : found.dataNotice;
 
     const saved = await createCompetitorSearch({
       userId,
@@ -150,8 +115,9 @@ router.post("/search", authenticateToken, async (req, res) => {
       longitude: point.longitude,
       radiusMeters: radius,
       category: cleanCategory,
-      results: combinedResults,
-      provider: wikidataWasQueried ? "openstreetmap+wikidata" : "openstreetmap",
+      // Google Places business details must not be persisted. Place IDs are cache-exempt.
+      results: found.results.map(({ placeId }) => ({ placeId })),
+      provider: "google_places",
     });
 
     return res.status(200).json({
@@ -164,13 +130,12 @@ router.post("/search", authenticateToken, async (req, res) => {
       },
       category: cleanCategory,
       radiusMeters: radius,
-      ...found,
-      results: combinedResults,
-      returnedCount: combinedResults.length,
-      provider: combinedProvider,
-      note: combinedNotice,
-      wikidataQueried: wikidataWasQueried,
-      wikidataError,
+      results: found.results,
+      returnedCount: found.returnedCount,
+      provider: found.provider,
+      attribution: found.attribution,
+      attributionUrl: found.attributionUrl,
+      note: found.note,
     });
   } catch (error) {
     console.error("Competitor search error:", error);
@@ -212,6 +177,13 @@ router.post("/:id/insights", authenticateToken, async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Competitor search not found.",
+      });
+    }
+
+    if (search.provider === "google_places") {
+      return res.status(409).json({
+        success: false,
+        message: "Google Places listings are shown live and are not sent to AI analysis. Run a fresh search to view current results.",
       });
     }
 

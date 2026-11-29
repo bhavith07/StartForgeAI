@@ -20,3 +20,9 @@ New startup assessments save a structured `founder_guide` JSONB payload in the e
 The backend defaults to the current `gemini-3.8-flash` model. `GEMINI_MODEL` can override the model and `GEMINI_API_KEY` remains required. Token access and quotas depend on the Gemini API project's tier. Google Search grounding used by the separate industry competitor research action is not available on the Gemini 3 free API tier; this assessment does not enable grounding or trigger search calls.
 
 The startup learning section uses YouTube Data API v3. Enable **YouTube Data API v3** in a Google Cloud project, create an API key, and add `YOUTUBE_API_KEY=your_key` to `backend/.env` (keep this key on the backend; do not add it to the frontend). The endpoint searches embeddable videos and orders them by YouTube's `rating` score. YouTube's API quota and availability apply.
+
+## Nearby business and software-company search
+
+Nearby searches use **Places API (New)** Text Search. Enable Places API (New) in Google Cloud, ensure billing is configured, and add `PLACES_API_KEY=your_key` to `backend/.env` (the backend also accepts `GOOGLE_PLACES_API_KEY`). Keep this key on the backend. The software-company search accepts terms such as `software companies`, `software company`, `IT companies`, and `SaaS companies`; enter the target city or area and choose a radius.
+
+Google Places listings are shown live with Google Maps links and attribution. The app stores only Google place IDs in search history; it does not store business names or addresses, export Places listings to PDF, send them to Gemini, or display them on the existing OpenStreetMap map. Select a saved search and run it again to refresh the results. Google search coverage is ranked and incomplete, and Google Cloud billing and API quotas apply.
