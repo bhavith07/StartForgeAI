@@ -24,10 +24,9 @@ function mapVideo(item) {
   };
 }
 
-export async function findStartupLearningVideos({ idea, industry, audience }) {
+export async function findStartupLearningVideos({ idea, industry }) {
   const safeIdea = cleanText(idea, 260);
   const safeIndustry = cleanText(industry, 100);
-  const safeAudience = cleanText(audience, 80);
 
   if (!safeIdea || !safeIndustry) {
     const error = new Error("Enter your startup idea and choose a technology sector first.");
@@ -42,37 +41,47 @@ export async function findStartupLearningVideos({ idea, industry, audience }) {
     throw error;
   }
 
-  const query = `${safeIndustry} startup ${safeIdea} ${safeAudience} how to build validate launch`;
-  const cacheKey = query.toLowerCase();
+  const queries = [
+    `${safeIdea} ${safeIndustry}`,
+    `${safeIndustry} startup validation MVP product launch`,
+  ];
+  const cacheKey = queries.join("|").toLowerCase();
   const cached = searchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
-  const url = new URL(YOUTUBE_SEARCH_URL);
-  url.search = new URLSearchParams({
-    part: "snippet",
-    type: "video",
-    videoEmbeddable: "true",
-    order: "rating",
-    safeSearch: "strict",
-    maxResults: "8",
-    q: query,
-    key: apiKey,
-  }).toString();
+  for (const query of queries) {
+    const url = new URL(YOUTUBE_SEARCH_URL);
+    url.search = new URLSearchParams({
+      part: "snippet",
+      type: "video",
+      videoEmbeddable: "true",
+      order: "rating",
+      safeSearch: "strict",
+      maxResults: "8",
+      q: query,
+      key: apiKey,
+    }).toString();
 
-  const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
-  const payload = await response.json().catch(() => ({}));
-  if (!response.ok) {
-    const providerMessage = payload?.error?.message;
-    const error = new Error(providerMessage
-      ? `YouTube search failed: ${providerMessage}`
-      : `YouTube search returned HTTP ${response.status}.`);
-    error.status = response.status === 403 ? 503 : 502;
-    throw error;
+    const response = await fetch(url, { signal: AbortSignal.timeout(REQUEST_TIMEOUT_MS) });
+    const payload = await response.json().catch(() => ({}));
+    if (!response.ok) {
+      const providerMessage = payload?.error?.message;
+      const error = new Error(providerMessage
+        ? `YouTube search failed: ${providerMessage}`
+        : `YouTube search returned HTTP ${response.status}.`);
+      error.status = response.status === 403 ? 503 : 502;
+      throw error;
+    }
+
+    const videos = (payload.items || []).map(mapVideo).filter((video) => video?.title);
+    if (videos.length) {
+      const value = { videos, query, order: "rating" };
+      searchCache.set(cacheKey, { value, expiresAt: Date.now() + CACHE_TTL_MS });
+      if (searchCache.size > MAX_CACHE_ENTRIES) searchCache.delete(searchCache.keys().next().value);
+      return value;
+    }
   }
 
-  const videos = (payload.items || []).map(mapVideo).filter((video) => video?.title);
-  const value = { videos, query, order: "rating" };
-  searchCache.set(cacheKey, { value, expiresAt: Date.now() + CACHE_TTL_MS });
-  if (searchCache.size > MAX_CACHE_ENTRIES) searchCache.delete(searchCache.keys().next().value);
-  return value;
+  // Do not cache empty searches: broader follow-up searches should remain possible.
+  return { videos: [], query: queries.at(-1), order: "rating" };
 }
