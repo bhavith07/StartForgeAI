@@ -452,7 +452,7 @@ export default function IdeaForm() {
             Take a closer look at your idea.
           </h2>
           <p className="mx-auto mt-4 max-w-2xl text-base leading-7 text-slate-200 sm:text-lg">
-            Build a technology startup assessment with an MVP plan, architecture, stack, milestones, cost ranges, risks and competitor candidates with clear evidence labels.
+            Get practical next steps for your idea: what to test this week, who to speak with, what belongs in a lean first version, and which assumptions need real evidence.
           </p>
         </div>
 
@@ -605,14 +605,14 @@ export default function IdeaForm() {
               <div className="flex h-11 w-11 items-center justify-center rounded-xl bg-white text-teal-700 shadow-sm">
                 <Sparkles size={22} />
               </div>
-              <h3 className="mt-5 text-lg font-extrabold text-slate-900">What you'll explore</h3>
-              <p className="mt-2 text-sm leading-6 text-slate-600">Your report brings important startup considerations together in one place.</p>
+              <h3 className="mt-5 text-lg font-extrabold text-slate-900">What you can act on</h3>
+              <p className="mt-2 text-sm leading-6 text-slate-600">Get focused work to do before you spend time building.</p>
               <div className="mt-5 space-y-4">
                 {[
-                  ["Market potential", "Understand the opportunity", ChartNoAxesCombined],
-                  ["Competition", "Explore the competitive landscape", Target],
-                  ["Estimated cost", "Review potential investment needs", CircleDollarSign],
-                  ["Recommendations", "Identify possible next steps", BadgeCheck],
+                  ["First-week plan", "Turn the idea into specific tasks", ChartNoAxesCombined],
+                  ["Customer tests", "Check the riskiest assumptions", Target],
+                  ["Lean MVP", "Decide what to build and defer", CircleDollarSign],
+                  ["Evidence to collect", "Know what to verify with real users", BadgeCheck],
                 ].map(([title, description, Icon]) => (
                   <div key={title} className="flex items-start gap-3">
                     <span className="mt-0.5 flex h-8 w-8 shrink-0 items-center justify-center rounded-lg bg-white text-teal-700 shadow-sm">

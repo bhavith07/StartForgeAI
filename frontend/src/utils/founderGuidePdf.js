@@ -9,7 +9,26 @@ export function addFounderGuidePdf(guide, addSection, addWrapped, addList, color
   const competition = guide.competitorResearch || {};
   const technical = guide.technicalSolution || {};
   addSection("Technology Founder Guide");
-  addWrapped("Planning estimates for a college demo and early product. Cost ranges and market assumptions are directional, not quotes or verified forecasts.", { color: colors.muted });
+  addWrapped("AI-assisted planning only. Cost ranges, market assumptions, and test thresholds are directional suggestions, not quotes or verified forecasts.", { color: colors.muted });
+  if (list(guide.firstWeekPlan).length) {
+    addSection("Your First Week");
+    addList(list(guide.firstWeekPlan).map((item) => `${item.day}: ${item.action}. Deliverable: ${item.deliverable}. Done when: ${item.completionSignal}`));
+  }
+  if (list(guide.validationExperiments).length) {
+    addSection("Validation Experiments");
+    addList(list(guide.validationExperiments).map((item) => `Hypothesis: ${item.hypothesis}. Test: ${item.test}. Target: ${item.targetSample}. Measure: ${item.measure}. Suggested pass signal: ${item.passCriteria}`));
+  }
+  if (list(guide.interviewQuestions).length) {
+    addSection("Customer Interview Questions");
+    addList(guide.interviewQuestions);
+  }
+  if (guide.mvpScope) {
+    addSection("MVP Scope");
+    addWrapped("Build first:");
+    addList(list(guide.mvpScope.mustHave));
+    addWrapped("Postpone:");
+    addList(list(guide.mvpScope.postpone));
+  }
   addSection("Problem, Use Case and Users");
   addWrapped(guide.problemUseCase);
   addWrapped(`Target users: ${guide.targetUsers || "Not provided"}`);

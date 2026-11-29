@@ -8,7 +8,7 @@ export default function StartupAnalysis() {
           <div>
             <p className="text-xs font-bold uppercase tracking-[0.16em] text-teal-200">Founder guide / Validate</p>
             <h1 className="mt-2 text-3xl font-bold tracking-tight text-white">Evaluate your technology startup</h1>
-            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">Assess a SaaS product, mobile app, AI tool, software platform or IT service. Explore its target users, market opportunity, competitors, risks and indicative investment needs.</p>
+            <p className="mt-2 max-w-2xl text-sm leading-6 text-slate-200">Get a tailored first-week action plan, customer interview questions, a simple validation test, and a lean MVP scope for your technology idea.</p>
           </div>
           <span className="w-fit rounded-full border border-white/20 bg-white/10 px-3 py-1.5 text-xs font-semibold text-teal-100">Tech founder workspace</span>
         </div>

@@ -127,6 +127,7 @@ Estimate a real commercial launch budget in INR for the specific startup in ${da
 Do not invent market-size figures, adoption numbers, pricing, customer counts, technical benchmarks, citations, source URLs, or claims of live research.
 Competitors must be plausible candidates or alternatives only. For each, describe the likely offering and possible strengths/weaknesses, but set evidenceStatus to "Unverified AI-generated candidate" and sourceUrls to an empty array. Say clearly that this assessment did not perform live competitor research. Put differentiation ideas in this same competitor research section.
 Identify assumptions and validation steps explicitly. Mention security, privacy, scalability, and implementation risks. Keep recommendations neutral and useful for a commercially viable launch.
+Make the result immediately usable by a first-time founder, not a generic startup essay. Tailor every action to the described product, target users, sector, and launch location; avoid repeating the input back as advice. The first week plan must contain 3–5 ordered actions that can be started now, each with a concrete artifact and a way to know it is done. Validation experiments must say who to test with, what to do, what to measure, and a proposed pass/fail signal; label any numeric threshold as a suggested starting assumption, never as a known industry benchmark. Interview questions must be open-ended and avoid pitching the solution. MVP scope must distinguish essential first-release items from features to postpone. If the idea description is too vague to tailor an item, state what the founder needs to decide instead of inventing specifics.
 Return only valid JSON matching the supplied schema. Return no Markdown or text outside the JSON.
 `;
 
@@ -149,6 +150,20 @@ Return only valid JSON matching the supplied schema. Return no Markdown or text 
       founderGuide: {
         type: "OBJECT",
         properties: {
+          firstWeekPlan: objectList(
+            { day: { type: "STRING" }, action: { type: "STRING" }, deliverable: { type: "STRING" }, completionSignal: { type: "STRING" } },
+            ["day", "action", "deliverable", "completionSignal"]
+          ),
+          validationExperiments: objectList(
+            { hypothesis: { type: "STRING" }, test: { type: "STRING" }, targetSample: { type: "STRING" }, measure: { type: "STRING" }, passCriteria: { type: "STRING" } },
+            ["hypothesis", "test", "targetSample", "measure", "passCriteria"]
+          ),
+          interviewQuestions: stringList,
+          mvpScope: {
+            type: "OBJECT",
+            properties: { mustHave: stringList, postpone: stringList },
+            required: ["mustHave", "postpone"],
+          },
           problemUseCase: { type: "STRING" },
           targetUsers: { type: "STRING" },
           technicalSolution: {
@@ -217,7 +232,7 @@ Return only valid JSON matching the supplied schema. Return no Markdown or text 
           },
           assumptions: stringList,
         },
-        required: ["problemUseCase", "targetUsers", "technicalSolution", "coreMvpFeatures", "recommendedTechStack", "developmentPhases", "costEstimates", "risks", "marketPotential", "competitorResearch", "assumptions"],
+        required: ["firstWeekPlan", "validationExperiments", "interviewQuestions", "mvpScope", "problemUseCase", "targetUsers", "technicalSolution", "coreMvpFeatures", "recommendedTechStack", "developmentPhases", "costEstimates", "risks", "marketPotential", "competitorResearch", "assumptions"],
       },
     },
     required: ["startupScore", "marketPotential", "targetMarket", "growthPotential", "estimatedCost", "strengths", "weaknesses", "suggestions", "founderGuide"],
