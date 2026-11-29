@@ -24,6 +24,24 @@ function mapVideo(item) {
   };
 }
 
+const STOP_WORDS = new Set([
+  "about", "after", "and", "app", "build", "business", "for", "from", "how",
+  "into", "market", "model", "platform", "product", "service", "startup", "technology",
+  "that", "the", "their", "this", "using", "with",
+]);
+
+function getConceptTerms(idea, industry) {
+  return [...new Set(`${idea} ${industry}`.toLowerCase().match(/[a-z0-9]+/g) || [])]
+    .filter((word) => word.length > 2 && !STOP_WORDS.has(word));
+}
+
+function isRelevantStartupVideo(video, conceptTerms) {
+  const searchableText = `${video.title} ${video.description}`.toLowerCase();
+  const hasConceptMatch = conceptTerms.some((term) => searchableText.includes(term));
+  const hasStartupGuidance = /how to (start|build|launch|validate)|start a |starting a |founder|startup|entrepreneur|entrepreneurship|mvp|validate|validation|business plan|business model|launch|\bbuild\b|\bcreate\b|product-market fit|startup guide/i.test(searchableText);
+  return hasConceptMatch && hasStartupGuidance;
+}
+
 export async function findStartupLearningVideos({ idea, industry }) {
   const safeIdea = cleanText(idea, 260);
   const safeIndustry = cleanText(industry, 100);
@@ -41,14 +59,17 @@ export async function findStartupLearningVideos({ idea, industry }) {
     throw error;
   }
 
+  const conceptTerms = getConceptTerms(safeIdea, safeIndustry);
   const queries = [
-    `${safeIdea} ${safeIndustry}`,
-    `${safeIndustry} startup validation MVP product launch`,
+    `how to start ${safeIdea} startup MVP validate`,
+    `${safeIdea} startup tutorial build launch`,
+    `${safeIndustry} startup idea validation MVP business model`,
   ];
   const cacheKey = queries.join("|").toLowerCase();
   const cached = searchCache.get(cacheKey);
   if (cached && cached.expiresAt > Date.now()) return cached.value;
 
+  const foundById = new Map();
   for (const query of queries) {
     const url = new URL(YOUTUBE_SEARCH_URL);
     url.search = new URLSearchParams({
@@ -57,7 +78,7 @@ export async function findStartupLearningVideos({ idea, industry }) {
       videoEmbeddable: "true",
       order: "rating",
       safeSearch: "strict",
-      maxResults: "8",
+      maxResults: "12",
       q: query,
       key: apiKey,
     }).toString();
@@ -73,15 +94,18 @@ export async function findStartupLearningVideos({ idea, industry }) {
       throw error;
     }
 
-    const videos = (payload.items || []).map(mapVideo).filter((video) => video?.title);
-    if (videos.length) {
-      const value = { videos, query, order: "rating" };
-      searchCache.set(cacheKey, { value, expiresAt: Date.now() + CACHE_TTL_MS });
-      if (searchCache.size > MAX_CACHE_ENTRIES) searchCache.delete(searchCache.keys().next().value);
-      return value;
-    }
+    (payload.items || [])
+      .map(mapVideo)
+      .filter((video) => video?.title && isRelevantStartupVideo(video, conceptTerms))
+      .forEach((video) => {
+        if (!foundById.has(video.videoId)) foundById.set(video.videoId, video);
+      });
   }
 
-  // Do not cache empty searches: broader follow-up searches should remain possible.
-  return { videos: [], query: queries.at(-1), order: "rating" };
+  const videos = [...foundById.values()].slice(0, 8);
+  const value = { videos, query: queries[0], order: "rating" };
+  const cacheDuration = videos.length ? CACHE_TTL_MS : 5 * 60 * 1000;
+  searchCache.set(cacheKey, { value, expiresAt: Date.now() + cacheDuration });
+  if (searchCache.size > MAX_CACHE_ENTRIES) searchCache.delete(searchCache.keys().next().value);
+  return value;
 }

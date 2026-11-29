@@ -30,7 +30,7 @@ export default function StartupLearningHub({ idea, industry, audience }) {
       const foundVideos = response.data.videos || [];
       setVideos(foundVideos);
       setSelectedVideo(foundVideos[0] || null);
-      if (!foundVideos.length) setError("YouTube did not return embeddable videos for this concept. Try a shorter idea description or another sector keyword.");
+      if (!foundVideos.length) setError("No embeddable startup how-to videos matched this concept. Try a shorter idea or a more specific technology sector.");
     } catch (requestError) {
       setError(requestError.response?.data?.message || "Could not load videos. Check your connection and try again.");
     } finally {
@@ -62,7 +62,7 @@ export default function StartupLearningHub({ idea, industry, audience }) {
       <div className="mt-7 flex flex-col gap-4 rounded-2xl border border-white/10 bg-slate-950/35 p-4 sm:flex-row sm:items-center sm:justify-between sm:p-5">
         <div>
           <h3 className="flex items-center gap-2 text-lg font-bold"><Lightbulb size={18} className="text-amber-300" /> Videos for your startup concept</h3>
-          <p className="mt-1 text-sm leading-6 text-slate-300">Search uses your startup idea and technology sector. Results are ordered by YouTube’s rating score.</p>
+          <p className="mt-1 text-sm leading-6 text-slate-300">Search uses your idea and sector, then keeps videos that mention both the concept and startup-building guidance. YouTube returns them in rating order.</p>
         </div>
         <button type="button" onClick={searchVideos} disabled={loading || !idea?.trim() || !industry} className="inline-flex shrink-0 items-center justify-center gap-2 rounded-xl bg-teal-400 px-5 py-3 text-sm font-bold text-slate-950 transition hover:bg-teal-300 disabled:cursor-not-allowed disabled:opacity-50">
           {loading ? <LoaderCircle size={17} className="animate-spin" /> : <Search size={17} />}
