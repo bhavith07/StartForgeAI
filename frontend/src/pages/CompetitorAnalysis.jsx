@@ -1500,7 +1500,7 @@ export default function CompetitorAnalysis() {
                             );
                           })}
                         </div>
-                      ) : <p className="mt-4 text-sm text-slate-600">Google has no review snippets available for this listing.</p>}
+                      ) : <p className="mt-4 text-sm text-slate-600">Google returned the rating count but no review text snippets for this listing. Open the listing in Google Maps to read any reviews available there.</p>}
                       <p className="mt-4 text-xs text-slate-500">Reviews and rating are provided by Google Maps. <a href={reviewPlace.googleMapsUri} target="_blank" rel="noreferrer" className="font-semibold text-teal-700 hover:underline">Open listing in Google Maps</a></p>
                     </>
                   )}

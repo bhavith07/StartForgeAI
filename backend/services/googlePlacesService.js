@@ -11,10 +11,7 @@ const FIELD_MASK = [
 const SOFTWARE_CATEGORY = /\b(software|tech|technology|it company|it companies|startup|startups|saas)\b/i;
 const PLACE_DETAILS_FIELDS = [
   "id", "displayName", "rating", "userRatingCount", "googleMapsUri",
-  "reviews.rating", "reviews.text", "reviews.relativePublishTimeDescription",
-  "reviews.authorAttribution", "reviews.googleMapsUri", "reviews.flagContentUri",
-  "reviewSummary.text", "reviewSummary.disclosureText",
-  "reviewSummary.flagContentUri", "reviewSummary.reviewsUri",
+  "reviews", "reviewSummary",
 ].join(",");
 
 export async function getGooglePlaceReviews(placeId) {
