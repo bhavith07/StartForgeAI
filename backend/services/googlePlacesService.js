@@ -104,6 +104,8 @@ export async function searchGooglePlaces({ category, latitude, longitude, radius
       placeId,
       name,
       address: place.formattedAddress || "Address not listed",
+      latitude: lat,
+      longitude: lon,
       category: place.primaryTypeDisplayName?.text || category,
       source: "Google Places",
       sourceUrl: place.googleMapsUri || `https://www.google.com/maps/search/?api=1&query_place_id=${encodeURIComponent(placeId)}`,

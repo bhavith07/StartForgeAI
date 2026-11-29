@@ -1,4 +1,4 @@
-import { useCallback, useEffect, useMemo, useState } from "react";
+import { useCallback, useEffect, useMemo, useRef, useState } from "react";
 import { useAuth } from "../context/AuthContext";
 import { jsPDF } from "jspdf";
 import {
@@ -26,6 +26,27 @@ import {
 
 const API_BASE = import.meta.env.VITE_API_BASE_URL || "http://localhost:5000";
 const RADII = [500, 1000, 2000, 3000, 5000, 10000];
+const GOOGLE_MAPS_API_KEY = import.meta.env.VITE_GOOGLE_MAPS_API_KEY;
+let googleMapsScriptPromise;
+
+function loadGoogleMapsScript(apiKey) {
+  if (window.google?.maps?.importLibrary) return Promise.resolve();
+  if (googleMapsScriptPromise) return googleMapsScriptPromise;
+
+  googleMapsScriptPromise = new Promise((resolve, reject) => {
+    const script = document.createElement("script");
+    script.src = `https://maps.googleapis.com/maps/api/js?key=${encodeURIComponent(apiKey)}&v=weekly`;
+    script.async = true;
+    script.onload = () => resolve();
+    script.onerror = () => {
+      googleMapsScriptPromise = null;
+      reject(new Error("Google Maps could not load. Check the Maps JavaScript API key and API access."));
+    };
+    document.head.appendChild(script);
+  });
+
+  return googleMapsScriptPromise;
+}
 
 async function parseResponse(response) {
   const data = await response.json().catch(() => ({}));
@@ -68,6 +89,114 @@ function validCoordinates(business) {
 
 function getBusinessKey(business, index = 0) {
   return business.placeId || `${business.name || "business"}-${index}`;
+}
+
+function PlacesResultsMap({ location, results, radiusMeters }) {
+  const mapElement = useRef(null);
+  const [mapError, setMapError] = useState("");
+
+  useEffect(() => {
+    if (!GOOGLE_MAPS_API_KEY) {
+      setMapError("Add VITE_GOOGLE_MAPS_API_KEY to frontend/.env and enable Maps JavaScript API in Google Cloud to show the map.");
+      return undefined;
+    }
+    if (!location || !mapElement.current) return undefined;
+
+    let cancelled = false;
+    let markers = [];
+    let searchRadius = null;
+
+    loadGoogleMapsScript(GOOGLE_MAPS_API_KEY)
+      .then(async () => {
+        const [{ Map }, { AdvancedMarkerElement }] = await Promise.all([
+          window.google.maps.importLibrary("maps"),
+          window.google.maps.importLibrary("marker"),
+        ]);
+        if (cancelled || !mapElement.current) return;
+
+        const center = { lat: Number(location.latitude), lng: Number(location.longitude) };
+        const map = new Map(mapElement.current, {
+          center,
+          zoom: 13,
+          mapId: "DEMO_MAP_ID",
+          streetViewControl: false,
+          mapTypeControl: false,
+          fullscreenControl: true,
+        });
+        const bounds = new window.google.maps.LatLngBounds();
+        bounds.extend(center);
+        const infoWindow = new window.google.maps.InfoWindow();
+
+        const searchMarker = new AdvancedMarkerElement({
+          map,
+          position: center,
+          title: "Search location",
+        });
+        markers.push(searchMarker);
+        searchRadius = new window.google.maps.Circle({
+          map,
+          center,
+          radius: Number(radiusMeters),
+          strokeColor: "#0f766e",
+          strokeOpacity: 0.8,
+          strokeWeight: 2,
+          fillColor: "#14b8a6",
+          fillOpacity: 0.08,
+          clickable: false,
+        });
+
+        results.filter((business) => Number.isFinite(Number(business.latitude)) && Number.isFinite(Number(business.longitude)))
+          .forEach((business) => {
+            const position = { lat: Number(business.latitude), lng: Number(business.longitude) };
+            bounds.extend(position);
+            const marker = new AdvancedMarkerElement({
+              map,
+              position,
+              title: business.name || "Google Places result",
+              gmpClickable: true,
+            });
+            marker.addEventListener("gmp-click", () => {
+              const content = document.createElement("div");
+              const name = document.createElement("strong");
+              name.textContent = business.name || "Business";
+              const address = document.createElement("p");
+              address.textContent = business.address || "Address not listed";
+              content.append(name, address);
+              infoWindow.setContent(content);
+              infoWindow.open({ map, anchor: marker });
+            });
+            markers.push(marker);
+          });
+
+        map.fitBounds(bounds, 48);
+        if (results.length === 0) map.setZoom(13);
+        setMapError("");
+      })
+      .catch((error) => {
+        if (!cancelled) setMapError(error.message || "Google Maps could not load.");
+      });
+
+    return () => {
+      cancelled = true;
+      markers.forEach((marker) => { marker.map = null; });
+      searchRadius?.setMap(null);
+    };
+  }, [location, results, radiusMeters]);
+
+  return (
+    <section className="mt-6 overflow-hidden rounded-3xl border border-slate-200 bg-white shadow-sm">
+      <div className="border-b border-slate-100 px-5 py-4 sm:px-6">
+        <div className="flex items-center gap-2 text-sm font-bold text-teal-700"><MapPin size={17} /> Google competitor map</div>
+        <p className="mt-1 text-xs text-slate-500">Showing the search area and {results.length} Google Places result{results.length === 1 ? "" : "s"}.</p>
+      </div>
+      {mapError ? (
+        <div className="m-5 rounded-xl border border-amber-200 bg-amber-50 px-4 py-3 text-sm leading-6 text-amber-900">{mapError}</div>
+      ) : (
+        <div ref={mapElement} className="h-[420px] w-full sm:h-[500px]" aria-label="Google map showing nearby competitor listings" />
+      )}
+      <div className="border-t border-slate-100 px-5 py-3 text-xs text-slate-500 sm:px-6">Google Maps · Search centre and Places results</div>
+    </section>
+  );
 }
 
 function categoryLabel(value) {
@@ -1079,8 +1208,10 @@ export default function CompetitorAnalysis() {
             )}
 
             <div className="mb-5 rounded-xl border border-blue-100 bg-blue-50 px-4 py-3 text-xs leading-5 text-blue-900">
-              Google Maps listings appear here with Google attribution. They are fetched live and are not stored in reports or exported. Use each listing’s Google Maps link to view its map location.
+              Google Maps listings appear here with Google attribution. They are fetched live and are not stored in reports or exported. Use the map below or open any listing directly in Google Maps.
             </div>
+
+            <PlacesResultsMap location={searchedLocation} results={results} radiusMeters={searchedRadius} />
 
             <section className="mt-6 grid gap-3 sm:grid-cols-3">
               <article className="rounded-2xl border border-slate-200 bg-white p-5 shadow-sm">
