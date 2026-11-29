@@ -18,3 +18,5 @@ Thank you .
 New startup assessments save a structured `founder_guide` JSONB payload in the existing `startup_analyses` table. Apply `backend/migrations/005_add_founder_guide.sql` to the same PostgreSQL database before starting the updated backend. The migration is additive and leaves existing report rows available; older rows continue to use the legacy report view.
 
 The backend defaults to the current `gemini-3.8-flash` model. `GEMINI_MODEL` can override the model and `GEMINI_API_KEY` remains required. Token access and quotas depend on the Gemini API project's tier. Google Search grounding used by the separate industry competitor research action is not available on the Gemini 3 free API tier; this assessment does not enable grounding or trigger search calls.
+
+The startup learning section uses YouTube Data API v3. Enable **YouTube Data API v3** in a Google Cloud project, create an API key, and add `YOUTUBE_API_KEY=your_key` to `backend/.env` (keep this key on the backend; do not add it to the frontend). The endpoint searches embeddable videos and orders them by YouTube's `rating` score. YouTube's API quota and availability apply.

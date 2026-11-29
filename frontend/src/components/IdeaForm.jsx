@@ -3,6 +3,7 @@ import axios from "axios";
 import API_BASE_URL from "../config/api";
 import jsPDF from "jspdf";
 import FounderGuideSections from "./FounderGuideSections";
+import StartupLearningHub from "./StartupLearningHub";
 import { addFounderGuidePdf } from "../utils/founderGuidePdf";
 import {
   ArrowRight,
@@ -636,6 +637,8 @@ export default function IdeaForm() {
             </div>
           </aside>
         </div>
+
+        <StartupLearningHub idea={form.idea} industry={form.industry} audience={form.audience} />
 
         {loading && (
           <div className="mt-8 rounded-3xl border border-teal-100 bg-white p-10 text-center shadow-sm">
