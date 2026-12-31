@@ -8,6 +8,7 @@ import express from "express";
 import analyzeRoutes from "./routes/analyzeRoutes.js";
 import authRoutes from "./routes/authRoutes.js";
 import competitorRoutes from "./routes/competitorRoutes.js";
+import learningRoutes from "./routes/learningRoutes.js";
 
 import { connectDB } from "./config/db.js";
 
@@ -20,6 +21,7 @@ app.use(express.json());
 app.use("/api/analyze", analyzeRoutes);
 app.use("/api/auth", authRoutes);
 app.use("/api/competitors", competitorRoutes);
+app.use("/api/learning", learningRoutes);
 
 // Test route
 app.get("/", (req, res) => {

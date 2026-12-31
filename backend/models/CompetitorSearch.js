@@ -65,6 +65,19 @@ export async function getCompetitorSearchById(searchId, userId) {
   return result.rows[0] || null;
 }
 
+export async function userHasSearchedPlace(userId, placeId) {
+  const db = getDB();
+  const result = await db.query(
+    `SELECT EXISTS (
+       SELECT 1 FROM competitor_searches
+       WHERE user_id = $1 AND provider = 'google_places'
+         AND results @> $2::jsonb
+     ) AS allowed`,
+    [Number(userId), JSON.stringify([{ placeId: String(placeId) }])]
+  );
+  return Boolean(result.rows[0]?.allowed);
+}
+
 export async function saveCompetitorInsights(searchId, userId, insights) {
   if (!insights || typeof insights !== "object" || Array.isArray(insights)) {
     throw new Error("AI insights must be a valid JSON object.");

@@ -1,12 +1,13 @@
 import express from "express";
 import { authenticateToken } from "../middleware/authMiddleware.js";
 import { geocodeLocation } from "../services/geocodingService.js";
-import { searchOverpass } from "../services/overpassService.js";
+import { searchGooglePlaces, getGooglePlaceReviews } from "../services/googlePlacesService.js";
 import {
   createCompetitorSearch,
   getUserCompetitorSearches,
   getCompetitorSearchById,
   saveCompetitorInsights,
+  userHasSearchedPlace,
 } from "../models/CompetitorSearch.js";
 import { getAnalysisById } from "../models/StartupAnalysis.js";
 import { generateCompetitorInsights } from "../services/competitorInsightService.js";
@@ -15,6 +16,34 @@ import { saveIndustryCompetitorResearch } from "../models/IndustryCompetitorRese
 
 const router = express.Router();
 const ALLOWED_RADII = [500, 1000, 2000, 3000, 5000, 10000];
+
+router.post("/reviews", authenticateToken, async (req, res) => {
+  try {
+    const placeId = String(req.body?.placeId || "").trim();
+    if (!placeId || placeId.length > 200) {
+      return res.status(400).json({ success: false, message: "A valid Google place ID is required." });
+    }
+    if (!await userHasSearchedPlace(Number(req.user.userId), placeId)) {
+      return res.status(404).json({ success: false, message: "Run a fresh Places search before opening reviews for this listing." });
+    }
+    const place = await getGooglePlaceReviews(placeId);
+    return res.json({
+      success: true,
+      place: {
+        id: place.id,
+        name: place.displayName?.text || "Google Maps listing",
+        rating: place.rating ?? null,
+        userRatingCount: place.userRatingCount ?? null,
+        googleMapsUri: place.googleMapsUri || `https://www.google.com/maps/search/?api=1&query_place_id=${encodeURIComponent(placeId)}`,
+        reviews: Array.isArray(place.reviews) ? place.reviews : [],
+        reviewSummary: place.reviewSummary || null,
+      },
+    });
+  } catch (error) {
+    console.error("Google Places reviews error:", error);
+    return res.status(error.status || 502).json({ success: false, message: error.message || "Unable to load reviews right now." });
+  }
+});
 
 
 router.post("/industry-search", authenticateToken, async (req, res) => {
@@ -100,7 +129,7 @@ router.post("/search", authenticateToken, async (req, res) => {
     }
 
     const point = await geocodeLocation(cleanLocation);
-    const found = await searchOverpass({
+    const found = await searchGooglePlaces({
       latitude: point.latitude,
       longitude: point.longitude,
       radiusMeters: radius,
@@ -115,8 +144,9 @@ router.post("/search", authenticateToken, async (req, res) => {
       longitude: point.longitude,
       radiusMeters: radius,
       category: cleanCategory,
-      results: found.results,
-      provider: "openstreetmap",
+      // Google Places business details must not be persisted. Place IDs are cache-exempt.
+      results: found.results.map(({ placeId }) => ({ placeId })),
+      provider: "google_places",
     });
 
     return res.status(200).json({
@@ -129,8 +159,12 @@ router.post("/search", authenticateToken, async (req, res) => {
       },
       category: cleanCategory,
       radiusMeters: radius,
-      ...found,
-      note: "OpenStreetMap coverage varies by area. Results are mapped businesses, not a complete list of all competitors. Ratings and customer reviews are not provided in this phase.",
+      results: found.results,
+      returnedCount: found.returnedCount,
+      provider: found.provider,
+      attribution: found.attribution,
+      attributionUrl: found.attributionUrl,
+      note: found.note,
     });
   } catch (error) {
     console.error("Competitor search error:", error);
@@ -172,6 +206,13 @@ router.post("/:id/insights", authenticateToken, async (req, res) => {
       return res.status(404).json({
         success: false,
         message: "Competitor search not found.",
+      });
+    }
+
+    if (search.provider === "google_places") {
+      return res.status(409).json({
+        success: false,
+        message: "Google Places listings are shown live and are not sent to AI analysis. Run a fresh search to view current results.",
       });
     }
 
