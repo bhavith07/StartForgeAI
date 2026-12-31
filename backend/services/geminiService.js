@@ -241,6 +241,7 @@ Return only valid JSON matching the supplied schema. Return no Markdown or text 
   try {
     const response = await generateWithRetry(ai, prompt, {
       responseMimeType: "application/json",
+      responseSchema: schema,
       thinkingConfig: {
         thinkingLevel: "LOW",
       },
@@ -257,10 +258,21 @@ Return only valid JSON matching the supplied schema. Return no Markdown or text 
       parsed.startupScore < 0 ||
       parsed.startupScore > 100
     ) {
+      console.error("Gemini response validation: invalid startupScore.", {
+        valueType: typeof parsed.startupScore,
+        value: parsed.startupScore ?? null,
+        topLevelKeys: Object.keys(parsed),
+      });
       throw new Error("Gemini returned an invalid startup score.");
     }
 
     if (!parsed.founderGuide || !parsed.founderGuide.competitorResearch) {
+      console.error("Gemini response validation: incomplete founderGuide.", {
+        founderGuidePresent: Boolean(parsed.founderGuide),
+        founderGuideKeys: parsed.founderGuide
+          ? Object.keys(parsed.founderGuide)
+          : [],
+      });
       throw new Error("Gemini returned an incomplete technology startup guide.");
     }
     parsed.founderGuide.competitorResearch.evidenceStatus = "Unverified AI-generated candidates; no live research was performed.";
