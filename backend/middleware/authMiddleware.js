@@ -1,45 +1,52 @@
 import jwt from "jsonwebtoken";
 
 export function authenticateToken(req, res, next) {
+  const authHeader = req.headers.authorization;
+
+  if (!authHeader) {
+    return res.status(401).json({
+      success: false,
+      message: "Authentication token is required.",
+    });
+  }
+
+  const parts = authHeader.trim().split(/\s+/);
+
+  if (parts.length !== 2 || parts[0] !== "Bearer" || !parts[1]) {
+    return res.status(401).json({
+      success: false,
+      message: "Invalid authorization format.",
+    });
+  }
+
+  if (!process.env.JWT_SECRET) {
+    console.error("JWT_SECRET is not configured.");
+    return res.status(500).json({
+      success: false,
+      message: "Authentication is temporarily unavailable.",
+    });
+  }
+
   try {
-    const authHeader = req.headers.authorization;
+    const decoded = jwt.verify(parts[1], process.env.JWT_SECRET, {
+      algorithms: ["HS256"],
+    });
 
-    if (!authHeader) {
+    if (
+      !decoded ||
+      typeof decoded !== "object" ||
+      (typeof decoded.userId !== "string" && typeof decoded.userId !== "number")
+    ) {
       return res.status(401).json({
         success: false,
-        message: "Authentication token is required.",
+        message: "Invalid or expired token.",
       });
     }
-
-    const parts = authHeader.split(" ");
-
-    if (parts.length !== 2 || parts[0] !== "Bearer") {
-      return res.status(401).json({
-        success: false,
-        message: "Invalid authorization format.",
-      });
-    }
-
-    const token = parts[1];
-
-    if (!process.env.JWT_SECRET) {
-      return res.status(500).json({
-        success: false,
-        message: "JWT_SECRET is missing from .env",
-      });
-    }
-
-    const decoded = jwt.verify(
-      token,
-      process.env.JWT_SECRET
-    );
 
     req.user = decoded;
-
-    next();
-  } catch (error) {
-    console.error("Authentication error:", error);
-
+    return next();
+  } catch {
+    // Do not log the token or detailed verification errors.
     return res.status(401).json({
       success: false,
       message: "Invalid or expired token.",
