@@ -241,7 +241,6 @@ Return only valid JSON matching the supplied schema. Return no Markdown or text 
   try {
     const response = await generateWithRetry(ai, prompt, {
       responseMimeType: "application/json",
-      responseSchema: schema,
       thinkingConfig: {
         thinkingLevel: "LOW",
       },
