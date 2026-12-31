@@ -93,6 +93,12 @@ app.use((error, req, res, next) => {
     });
   }
 
+  if (error.type === "entity.too.large") {
+    return res.status(413).json({
+      success: false,
+      message: "Request body is too large. Maximum allowed size is 1MB.",
+    });
+  }
   console.error("Unhandled request error:", error.message);
 
   return res.status(500).json({
