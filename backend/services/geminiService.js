@@ -2,7 +2,7 @@ import "dotenv/config";
 import { GoogleGenAI } from "@google/genai";
 
 const MODEL = process.env.GEMINI_MODEL || "gemini-3.8-flash";
-const TIMEOUT_MS = 45000;
+const TIMEOUT_MS = 90000;
 const MAX_ATTEMPTS = 2;
 
 function isTemporaryError(error) {
@@ -29,7 +29,7 @@ function isTemporaryError(error) {
 
 function createTimeoutError() {
   const error = new Error(
-    "The AI request timed out after 45 seconds. Please try again."
+    "The AI request timed out after 90 seconds. Please try again."
   );
 
   error.code = "AI_TIMEOUT";
@@ -242,6 +242,9 @@ Return only valid JSON matching the supplied schema. Return no Markdown or text 
     const response = await generateWithRetry(ai, prompt, {
       responseMimeType: "application/json",
       responseSchema: schema,
+      thinkingConfig: {
+        thinkingLevel: "LOW",
+      },
     });
 
     if (!response.text) {
